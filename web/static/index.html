@@ -1,0 +1,990 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Cache-Control" content="no-store, no-cache, must-revalidate" />
+  <title>NetDesk Studio</title>
+  <link rel="icon" type="image/svg+xml" href="/static/icon.svg" />
+  <link rel="stylesheet" href="/static/vendor/xterm/xterm.css" />
+  <link rel="stylesheet" href="/static/studio.css?v=20261219e" />
+</head>
+<body class="studio-dark">
+  <!-- Studio Top Bar (matches Aether Terminal) -->
+  <header class="studio-bar" id="studioBar">
+    <div class="studio-left">
+      <div class="studio-brand" title="NetDesk Studio">
+        <img src="/static/icon.svg" alt="NetDesk" class="brand-svg" />
+        <span class="brand-name">NetDesk</span>
+      </div>
+      <div class="tab-dropdown-anchor">
+        <button id="workspaceNavBtn" class="mode-dropdown-btn" title="Switch Workspace">
+          <span id="workspaceNavLabel">SSH Collections</span>
+          <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 6 8 10 12 6"/></svg>
+        </button>
+        <div id="workspaceDropdown" class="tab-dropdown-menu hidden" role="menu">
+          <div class="tab-dd-head"><span>Workspaces</span><span class="tab-dd-hint">Alt+1..5</span></div>
+          <div class="tab-dd-list">
+            <button class="dd-row" data-ws="ssh"><span class="dd-title">SSH Collections</span><kbd>Alt+1</kbd></button>
+            <button class="dd-row" data-ws="serial"><span class="dd-title">Serial Workspace</span><kbd>Alt+2</kbd></button>
+            <button class="dd-row" data-ws="consoles"><span class="dd-title">Live Consoles</span><kbd>Alt+3</kbd></button>
+            <button class="dd-row" data-ws="history"><span class="dd-title">History &amp; Diff</span><kbd>Alt+4</kbd></button>
+            <button class="dd-row" data-ws="tools"><span class="dd-title">Tools &amp; Doctor</span><kbd>Alt+5</kbd></button>
+          </div>
+        </div>
+      </div>
+      <div class="bar-sep"></div>
+      <div id="consoleTabs" class="studio-tabs" role="tablist" aria-label="Console Tabs"></div>
+      <div class="tab-dropdown-anchor">
+        <button id="tabDropdownBtn" class="tab-dropdown-btn" title="All Open Consoles (Alt+Space)" aria-expanded="false">
+          <span id="tabCountBadge">0</span>
+          <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 6 8 10 12 6"/></svg>
+        </button>
+        <div id="tabDropdownMenu" class="tab-dropdown-menu hidden" role="menu">
+          <div class="tab-dd-head"><span>Open Consoles</span><span class="tab-dd-hint">↑↓ · Enter</span></div>
+          <div id="tabDropdownList" class="tab-dd-list"></div>
+        </div>
+      </div>
+      <div class="tab-dropdown-anchor">
+        <button id="newConsoleBtn" class="studio-icon-btn" title="New SSH / Serial / Shell Tab" aria-label="New Console">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><line x1="8" y1="3" x2="8" y2="13"/><line x1="3" y1="8" x2="13" y2="8"/></svg>
+        </button>
+        <div id="newConsoleMenu" class="tab-dropdown-menu hidden" role="menu">
+          <div class="tab-dd-head"><span>New Console Tab</span></div>
+          <div class="tab-dd-list">
+            <button class="dd-row" data-new-console="ssh"><span class="dd-title">Interactive SSH</span><span class="dd-tag">PTY</span></button>
+            <button class="dd-row" data-new-console="serial"><span class="dd-title">Serial Console (with log)</span><span class="dd-tag">USB</span></button>
+            <button class="dd-row" data-new-console="local"><span class="dd-title">Local Shell</span><span class="dd-tag">bash</span></button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="studio-center">
+      <div class="mode-switch" role="tablist" aria-label="NetDesk Workspaces">
+        <button class="mode-btn active" data-ws="ssh" title="SSH Multi-Device Collections (Alt+1)">SSH</button>
+        <button class="mode-btn" data-ws="serial" title="Serial Workspace & Pre-Built Menus (Alt+2)">Serial</button>
+        <button class="mode-btn" data-ws="consoles" title="Live xterm.js SSH & Serial Consoles (Alt+3)">Consoles</button>
+        <button class="mode-btn" data-ws="history" title="Organized Logs & Config Diff (Alt+4)">History</button>
+        <button class="mode-btn" data-ws="tools" title="Doctor, Hotplug Settings & Inventories (Alt+5)">Tools</button>
+      </div>
+    </div>
+
+    <div class="studio-right">
+      <button id="splitRowBtn" class="studio-icon-btn" title="Split Right (Alt+\)"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="2.5" width="12" height="11" rx="1.6"/><line x1="8" y1="2.5" x2="8" y2="13.5"/></svg></button>
+      <button id="splitColBtn" class="studio-icon-btn" title="Split Down (Alt+-)"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="2.5" width="12" height="11" rx="1.6"/><line x1="2" y1="8" x2="14" y2="8"/></svg></button>
+      <button id="zoomPaneBtn" class="studio-icon-btn" title="Zoom Active Pane (Alt+z)"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><polyline points="6 2.5 2.5 2.5 2.5 6"/><polyline points="10 13.5 13.5 13.5 13.5 10"/><line x1="2.5" y1="2.5" x2="6.5" y2="6.5"/><line x1="13.5" y1="13.5" x2="9.5" y2="9.5"/></svg></button>
+      <button id="findTermBtn" class="studio-icon-btn" title="Find in Console (Ctrl+Shift+F)"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="7" cy="7" r="4.5"/><line x1="10.5" y1="10.5" x2="14" y2="14" stroke-linecap="round"/></svg></button>
+      <button id="broadcastBtn" class="studio-icon-btn" title="Broadcast Input to All Panes in Tab"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="8" cy="8" r="1.4" fill="currentColor"/><path d="M5 5a4.2 4.2 0 0 0 0 6"/><path d="M11 5a4.2 4.2 0 0 1 0 6"/><path d="M2.8 2.8a7.3 7.3 0 0 0 0 10.4"/><path d="M13.2 2.8a7.3 7.3 0 0 1 0 10.4"/></svg></button>
+      <button id="paletteBtn" class="studio-icon-btn" title="Command Palette (Ctrl+Shift+P)"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="3.5 5 6.5 8 3.5 11"/><line x1="8" y1="11" x2="12.5" y2="11"/></svg></button>
+      <button id="packsBtn" class="studio-icon-btn" title="Command Packs &amp; SSH Profiles (Ctrl+Shift+S)"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="5 4.5 2 8 5 11.5"/><polyline points="11 4.5 14 8 11 11.5"/><line x1="9" y1="3" x2="7" y2="13"/></svg></button>
+      <button id="reloadUiBtn" class="studio-icon-btn" title="Reload UI (keeps running collections & consoles alive)"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M13 8a5 5 0 1 1-1.4-3.5"/><polyline points="13 2.5 13 5.5 10 5.5"/></svg></button>
+      <button id="zenBtn" class="studio-icon-btn" title="Zen Mode (Alt+f / F11)"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M2.5 5.5V2.5h3M10.5 2.5h3v3M13.5 10.5v3h-3M5.5 13.5h-3v-3"/></svg></button>
+      <button id="settingsBtn" class="studio-icon-btn" title="Appearance &amp; Settings (Ctrl+,)"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35"><circle cx="8" cy="8" r="2.3"/><path d="M8 1.8v1.4M8 12.8v1.4M1.8 8h1.4M12.8 8h1.4M3.6 3.6l1 1M11.4 11.4l1 1M12.4 3.6l-1 1M4.6 11.4l-1 1" stroke-linecap="round"/></svg></button>
+    </div>
+  </header>
+
+  <button id="exitZenBtn" class="exit-zen-btn hidden">Exit Zen</button>
+
+  <!-- Terminal Find Bar -->
+  <div id="termFindBar" class="term-find-bar hidden">
+    <input id="termFindInput" type="search" placeholder="Find in active console..." autocomplete="off" />
+    <button id="termFindCase" class="mini-pill" title="Case Sensitive">Aa</button>
+    <button id="termFindRegex" class="mini-pill" title="Regular Expression">.*</button>
+    <button id="termFindPrev" class="mini-pill" title="Previous">↑</button>
+    <button id="termFindNext" class="mini-pill" title="Next">↓</button>
+    <button id="termFindClose" class="mini-pill" title="Close (Esc)">×</button>
+  </div>
+
+  <!-- Main Workspace Area -->
+  <main class="studio-main" id="studioMain">
+
+    <!-- 1. SSH COLLECTIONS WORKSPACE -->
+    <section id="ws-ssh" class="workspace-view active" aria-label="SSH Collections">
+      <div class="ws-split">
+        <div class="ws-primary">
+          <div class="ws-header">
+            <div>
+              <h1 class="ws-title">SSH Collections</h1>
+              <p class="ws-sub">Add ranges, assign runtime-only logins, customize commands, and run again without restarting.</p>
+            </div>
+            <div class="ws-header-actions">
+              <button id="sshOpenBookmarksBtn" class="btn-ghost" title="Load customer devices from shared encrypted Bookmarks">Bookmarks</button>
+              <button id="sshNewFreshBtn" class="btn-ghost" title="Clear targets and results for a fresh run">New Session</button>
+              <button id="sshImportInvBtn" class="btn-ghost">Import CSV</button>
+              <button id="sshLoadPlanBtn" class="btn-ghost">Load Plan</button>
+              <button id="sshSavePlanBtn" class="btn-ghost">Save Plan</button>
+            </div>
+          </div>
+
+          <!-- Saved Device Groups & Per-Device Encrypted Logins Bar -->
+          <div class="card group-bar-card">
+            <div class="group-bar-row">
+              <div class="group-bar-info">
+                <strong>Saved Device Groups</strong>
+                <span class="muted-text">Each device can have its own username &amp; password (encrypted locally).</span>
+              </div>
+              <div class="group-bar-actions">
+                <select id="sshBookmarkGroupSelect" class="ct-select" style="min-width:190px"><option value="">All Saved Devices (0)</option></select>
+                <button id="sshLoadGroupBtn" class="btn-primary btn-sm" title="Load devices with each device's individual username &amp; password into SSH Queue">Load Group → Queue</button>
+                <button id="sshAddDeviceBmBtn" class="btn-ghost btn-sm" title="Add a device with its own username &amp; password">+ Add Device / Group</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Inline Quick-Add Bar -->
+          <div class="card quick-add-card">
+            <div class="qa-grid">
+              <div class="field span-2">
+                <label>IP / Range / CIDR <span id="sshTargetPreview" class="field-hint"></span></label>
+                <input id="sshTargets" type="text" placeholder="192.0.2.10-20, 192.0.2.50, 198.51.100.0/29" autocomplete="off" />
+              </div>
+              <div class="field">
+                <label>Scenario / Group</label>
+                <input id="sshScenario" type="text" placeholder="Core Switches" autocomplete="off" />
+              </div>
+              <div class="field">
+                <label>Platform</label>
+                <select id="sshPlatform"></select>
+              </div>
+              <div class="field field-sm">
+                <label>Port</label>
+                <input id="sshPort" type="number" min="1" max="65535" value="22" />
+              </div>
+              <div class="field">
+                <label>Preset / Pack</label>
+                <select id="sshPreset"></select>
+              </div>
+              <div class="field">
+                <label>Login Group</label>
+                <input id="sshLoginGroup" type="text" list="vaultGroupList" placeholder="Defaults to scenario" autocomplete="off" />
+                <datalist id="vaultGroupList"></datalist>
+              </div>
+              <div class="field">
+                <label>Username <span class="field-hint">(optional)</span></label>
+                <input id="sshUsername" type="text" placeholder="admin" autocomplete="off" />
+              </div>
+              <div class="field">
+                <label>Password <span class="field-hint">(RAM only)</span></label>
+                <input id="sshPassword" type="password" placeholder="Never saved" autocomplete="new-password" />
+              </div>
+              <div class="field field-btn">
+                <button id="sshAddBtn" class="btn-primary">＋ Add Targets</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Post-Run Zero-Restart Banner -->
+          <div id="sshResultBanner" class="result-banner hidden">
+            <span id="sshResultText" class="rb-text"></span>
+            <div class="rb-actions">
+              <button id="sshRetryFailedBtn" class="btn-accent-sm hidden">Retry Failed</button>
+              <button id="sshRerunSameBtn" class="btn-ghost-sm">New Run (Keep Devices)</button>
+              <button id="sshFreshAfterBtn" class="btn-ghost-sm">Start Fresh</button>
+              <button id="sshViewHistoryBtn" class="btn-ghost-sm">View Logs</button>
+              <button id="sshZipBtn" class="btn-ghost-sm">ZIP Configs</button>
+              <button id="sshOpenFolderBtn" class="btn-ghost-sm">Open Folder</button>
+            </div>
+          </div>
+
+          <!-- Table Toolbar -->
+          <div class="table-toolbar">
+            <span id="sshCountLabel" class="muted-text">0 devices queued</span>
+            <div class="tb-right">
+              <button id="sshTickAllBtn" class="mini-pill">Tick All</button>
+              <button id="sshTickNoneBtn" class="mini-pill">Untick All</button>
+              <button id="sshAssignLoginBtn" class="mini-pill">Assign Login</button>
+              <button id="sshRemoveSelBtn" class="mini-pill danger-pill">Remove</button>
+            </div>
+          </div>
+
+          <!-- Target Grid -->
+          <div class="table-wrap">
+            <table class="data-table" id="sshTable">
+              <thead>
+                <tr>
+                  <th style="width:40px">Run</th>
+                  <th>Scenario</th>
+                  <th>Device / IP</th>
+                  <th>Platform</th>
+                  <th>Commands</th>
+                  <th>Login</th>
+                  <th>Status</th>
+                  <th style="width:110px">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="sshTableBody"></tbody>
+            </table>
+            <div id="sshEmptyState" class="empty-state">
+              <div class="empty-title">No SSH devices queued yet</div>
+              <div class="empty-desc">Enter an IP, range (<code>192.0.2.1-10</code>), or CIDR above, or import a CSV inventory / saved plan.</div>
+            </div>
+          </div>
+
+          <!-- Bottom Action Bar -->
+          <div class="run-bar">
+            <button id="sshCollectBtn" class="btn-primary btn-lg" disabled>Collect 0 Devices</button>
+            <button id="sshStopAllBtn" class="btn-danger hidden">Stop All</button>
+            <button id="sshConnSettingsToggle" class="btn-ghost">Settings ▾</button>
+            <div class="progress-wrap">
+              <div class="progress-track-inline"><div id="sshProgressFill" class="progress-fill"></div></div>
+              <span id="sshProgressLabel" class="mono muted-text">Idle</span>
+            </div>
+          </div>
+
+          <!-- Collapsible Settings -->
+          <div id="sshConnSettings" class="card settings-strip hidden">
+            <div class="field"><label>Run Name (Folder Label)</label><input id="sshRunName" type="text" placeholder="e.g. DC-Firewalls" /></div>
+            <div class="field field-sm"><label>Parallel</label><input id="sshWorkers" type="number" min="1" max="16" value="4" /></div>
+            <div class="field field-sm"><label>Cmd Timeout (s)</label><input id="sshTimeout" type="number" min="1" max="86400" value="1200" /></div>
+            <div class="field field-sm"><label>Diag Timeout (s)</label><input id="sshDiagTimeout" type="number" min="1" max="86400" value="7200" /></div>
+            <div class="field field-sm"><label>Silent Cutoff (s)</label><input id="sshIdleTimeout" type="number" min="0" max="86400" value="180" /></div>
+            <label class="drawer-check"><input type="checkbox" id="sshStrictHostKeys" /> <span>Verify known_hosts</span></label>
+          </div>
+
+          <!-- Activity Feed -->
+          <pre id="sshActivity" class="activity-log" aria-label="Collection Activity">Ready. Runs save automatically under logs/netdesk/YYYY-MM-DD/ with hostname-renamed files.</pre>
+        </div>
+
+        <!-- Right Sidebar: Interactive Command Collection Builder (Shared SSH + Serial Engine) -->
+        <aside class="ws-inspector" aria-label="Command Collection Builder">
+          <div class="insp-head">
+            <div>
+              <div class="insp-title">Command Builder</div>
+              <div id="cmdBuilderTarget" class="insp-sub">SSH · Default queue</div>
+            </div>
+            <div class="mode-toggle-sm">
+              <button id="cmdModeVisual" class="mini-pill active">List</button>
+              <button id="cmdModeRaw" class="mini-pill">Raw</button>
+              <button id="cmdModeCatalog" class="mini-pill">Catalog</button>
+            </div>
+          </div>
+
+          <div class="insp-row">
+            <select id="cmdBuilderPlatform"></select>
+            <select id="cmdBuilderPreset"></select>
+          </div>
+          <div id="sshQuickPresetChips" class="quick-preset-chips" aria-label="Quick SSH presets"></div>
+
+          <div id="cmdVisualPane" class="cmd-visual-pane">
+            <div class="ac-wrap">
+              <input id="cmdAddInput" type="text" placeholder="Command or alias (hw-opt, dis cur) · Tab/?" autocomplete="off" />
+              <button id="cmdAddBtn" class="mini-pill active">Add</button>
+              <div id="cmdSuggestMenu" class="ac-menu hidden"></div>
+            </div>
+            <div id="cmdQueueList" class="cmd-queue"></div>
+          </div>
+
+          <div id="cmdRawPane" class="cmd-raw-pane hidden">
+            <textarea id="cmdRawText" class="mono-area" placeholder="One command per line...&#10;display version&#10;display current-configuration"></textarea>
+          </div>
+
+          <div id="cmdCatalogPane" class="cmd-catalog-pane hidden">
+            <div id="sshCatChips" class="filter-pills"></div>
+            <div id="sshSubChips" class="filter-pills subchips"></div>
+            <div id="sshCatalogList" class="cmd-queue"></div>
+          </div>
+
+          <div class="insp-footer">
+            <button id="cmdApplySelectedBtn" class="btn-primary" style="flex:1">Apply to Selected</button>
+            <button id="cmdSavePackBtn" class="btn-ghost" title="Save as reusable Command Pack">Save Pack</button>
+            <button id="cmdOpenPacksBtn" class="btn-ghost" title="Packs & Dictionary (Ctrl+Shift+S)">Dict</button>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- 2. SERIAL WORKSPACE -->
+    <section id="ws-serial" class="workspace-view" aria-label="Serial Workspace">
+      <div class="ws-split">
+        <div class="ws-primary">
+          <div class="ws-header">
+            <div>
+              <h1 class="ws-title">Serial Workspace</h1>
+              <p class="ws-sub">Pre-built serial session launcher &amp; parallel console log collector with automatic device-name file renaming.</p>
+            </div>
+            <div class="ws-header-actions">
+              <button id="serRefreshBtn" class="btn-ghost">Refresh Ports</button>
+              <button id="serNewFreshBtn" class="btn-ghost">New Run / Reset</button>
+              <button id="serOpenLogsBtn" class="btn-ghost">Serial Logs</button>
+            </div>
+          </div>
+
+          <!-- Pre-Built Interactive Serial Session Launcher (replaces serialportsconnect CLI) -->
+          <div class="card serial-launcher-card">
+            <div class="card-head-inline">
+              <span class="card-title">Quick Serial Session</span>
+              <span id="serDetectedBadge" class="pill-info">0 USB adapters detected</span>
+            </div>
+            <div class="qa-grid">
+              <div class="field span-2">
+                <label>USB Serial Port</label>
+                <select id="serQuickPort"></select>
+              </div>
+              <div class="field field-sm">
+                <label>Baud Rate</label>
+                <select id="serQuickBaud">
+                  <option value="9600">9600</option>
+                  <option value="115200">115200</option>
+                  <option value="57600">57600</option>
+                  <option value="38400">38400</option>
+                  <option value="19200">19200</option>
+                </select>
+              </div>
+              <div class="field span-2">
+                <label>Session Mode (Guided Menu)</label>
+                <select id="serQuickMode">
+                  <option value="log">Console + Clean Auto-Named Log (NetDesk Studio)</option>
+                  <option value="nolog">Console Only — No Log (Live Tab)</option>
+                </select>
+              </div>
+              <div class="field field-btn">
+                <button id="serOpenTabBtn" class="btn-primary">Open Serial Tab</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Serial Collection Result Banner -->
+          <div id="serResultBanner" class="result-banner hidden">
+            <span id="serResultText" class="rb-text"></span>
+            <div class="rb-actions">
+              <button id="serResetAfterBtn" class="btn-accent-sm">Take Another Log</button>
+              <button id="serViewHistoryBtn" class="btn-ghost-sm">View Logs</button>
+              <button id="serOpenRunBtn" class="btn-ghost-sm">Open Folder</button>
+            </div>
+          </div>
+
+          <!-- Multi-Port Automated Serial Collection Table -->
+          <div class="table-toolbar">
+            <div class="tb-left">
+              <strong style="font-size:13px">Multi-Port Serial Collection</strong>
+              <label class="drawer-check" style="margin-left:12px"><input type="checkbox" id="serSharedLogin" /> <span>Use first row's login for all ports</span></label>
+            </div>
+            <div class="tb-right">
+              <button id="serAddRowBtn" class="mini-pill">＋ Manual Port</button>
+              <button id="serSelectAllBtn" class="mini-pill">Select All</button>
+              <button id="serSelectNoneBtn" class="mini-pill">Select None</button>
+            </div>
+          </div>
+
+          <div class="table-wrap">
+            <table class="data-table" id="serTable">
+              <thead>
+                <tr>
+                  <th style="width:40px">Use</th>
+                  <th>Serial Port</th>
+                  <th style="width:90px">Baud</th>
+                  <th style="width:140px">Platform</th>
+                  <th style="width:190px">Pre-Built Serial Menu</th>
+                  <th>Username</th>
+                  <th>Password</th>
+                  <th>Status</th>
+                  <th style="width:76px">Remove</th>
+                </tr>
+              </thead>
+              <tbody id="serTableBody"></tbody>
+            </table>
+            <div id="serEmptyState" class="empty-state">
+              <div class="empty-title">Plug in a USB serial cable to auto-detect</div>
+              <div class="empty-desc">Adapters appear here automatically within 2 seconds. You can also click <strong>＋ Manual Port</strong> to enter a <code>/dev/ttyUSB0</code> or <code>COM3</code> path.</div>
+            </div>
+          </div>
+
+          <div class="run-bar">
+            <button id="serCollectBtn" class="btn-primary btn-lg" disabled>Collect Selected Ports</button>
+            <button id="serStopBtn" class="btn-danger hidden">Stop Collection</button>
+            <div class="field field-inline"><label>Run Name</label><input id="serRunName" type="text" placeholder="e.g. Rack-A-Audit" style="width:150px" /></div>
+            <div class="progress-wrap">
+              <div class="progress-track-inline"><div id="serProgressFill" class="progress-fill"></div></div>
+              <span id="serProgressLabel" class="mono muted-text">Idle</span>
+            </div>
+          </div>
+
+          <pre id="serActivity" class="activity-log">Leave username/password blank if the serial console is already logged in. Logs auto-rename to &lt;DeviceName&gt;_&lt;DateTime&gt;.txt under logs/serial/collections/YYYY-MM-DD/.</pre>
+        </div>
+
+        <!-- Right Sidebar: FULL Serial Command Builder (identical parity with SSH!) -->
+        <aside class="ws-inspector" aria-label="Serial Command Builder">
+          <div class="insp-head">
+            <div>
+              <div class="insp-title">Serial Commands</div>
+              <div id="serBuilderTarget" class="insp-sub">Select a port row or edit queue</div>
+            </div>
+            <div class="mode-toggle-sm">
+              <button id="serModeVisual" class="mini-pill active">List</button>
+              <button id="serModeRaw" class="mini-pill">Raw</button>
+              <button id="serModeCatalog" class="mini-pill">Catalog</button>
+            </div>
+          </div>
+
+          <div class="insp-row">
+            <select id="serPresetPlatform"></select>
+            <select id="serBuilderPreset"></select>
+          </div>
+          <div id="serQuickPresetChips" class="quick-preset-chips" aria-label="Quick Serial presets"></div>
+
+          <div id="serVisualPane" class="cmd-visual-pane">
+            <div class="ac-wrap">
+              <input id="serAddInput" type="text" placeholder="Command or alias (sh-opt, hw-bgp) · Tab/?" autocomplete="off" />
+              <button id="serAddBtn" class="mini-pill active">Add</button>
+              <div id="serSuggestMenu" class="ac-menu hidden"></div>
+            </div>
+            <div id="serQueueList" class="cmd-queue"></div>
+          </div>
+
+          <div id="serRawPane" class="cmd-raw-pane hidden">
+            <textarea id="serRawText" class="mono-area" placeholder="One command per line...&#10;display transceiver verbose&#10;display ip routing-table"></textarea>
+          </div>
+
+          <div id="serCatalogPane" class="cmd-catalog-pane hidden">
+            <div id="serCatChips" class="filter-pills"></div>
+            <div id="serSubChips" class="filter-pills subchips"></div>
+            <div id="serCatalogList" class="cmd-queue"></div>
+          </div>
+
+          <div class="insp-footer">
+            <button id="serApplyPresetBtn" class="btn-primary" style="flex:1">Apply to Port</button>
+            <button id="serSavePackBtn" class="btn-ghost" title="Save Serial queue as reusable Pack">Save Pack</button>
+            <button id="serOpenPacksBtn" class="btn-ghost" title="Packs & Dictionary (Ctrl+Shift+S)">Dict</button>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- 3. LIVE CONSOLES WORKSPACE (xterm.js WebGL Multi-Tab + Split Panes) -->
+    <section id="ws-consoles" class="workspace-view" aria-label="Live Consoles">
+      <div class="console-topbar">
+        <div class="ct-group">
+          <span class="ct-label">SSH</span>
+          <select id="sshProfileSelect" class="ct-select"><option value="">~/.ssh/config…</option></select>
+          <input id="qcSshHost" type="text" placeholder="IP or host" style="width:150px" />
+          <input id="qcSshUser" type="text" placeholder="user" style="width:95px" />
+          <input id="qcSshPort" type="number" value="22" min="1" max="65535" style="width:68px" />
+          <label class="drawer-check"><input type="checkbox" id="qcSshLog" /><span>Log</span></label>
+          <button id="qcSshConnectBtn" class="btn-primary btn-sm">Connect SSH</button>
+        </div>
+        <div class="bar-sep"></div>
+        <div class="ct-group">
+          <span class="ct-label">Serial</span>
+          <select id="qcSerPort" class="ct-select" style="min-width:130px"></select>
+          <select id="qcSerBaud" class="ct-select" style="width:82px">
+            <option value="9600">9600</option><option value="115200">115200</option><option value="57600">57600</option><option value="38400">38400</option><option value="19200">19200</option>
+          </select>
+          <label class="drawer-check"><input type="checkbox" id="qcSerLog" checked /><span>Log</span></label>
+          <button id="qcSerConnectBtn" class="btn-primary btn-sm">Open Serial</button>
+        </div>
+      </div>
+
+      <div id="termWorkspace" class="term-workspace">
+        <div id="consolesEmpty" class="empty-state consoles-empty">
+          <div class="empty-title">No live consoles open</div>
+          <div class="empty-desc">Connect via SSH or Serial above — or plug in a USB serial cable to auto-open a new tab here.</div>
+          <div class="empty-actions">
+            <button id="emptyNewLocalBtn" class="btn-ghost">Open Local Shell</button>
+            <button id="emptyGoSerialBtn" class="btn-primary">Go to Serial Workspace</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. HISTORY & DIFF WORKSPACE -->
+    <section id="ws-history" class="workspace-view" aria-label="History and Diff">
+      <div class="ws-primary full-height">
+        <div class="ws-header">
+          <div>
+            <h1 class="ws-title">History &amp; Diff</h1>
+            <p class="ws-sub">Date-organized SSH &amp; Serial collections, hostname-renamed configs, interactive session logs, and diff viewer.</p>
+          </div>
+          <div class="ws-header-actions">
+            <input id="histSearch" type="search" placeholder="Search hostnames, runs, dates..." style="width:240px" />
+            <button id="histRefreshBtn" class="btn-ghost">Refresh</button>
+            <button id="histOpenRootBtn" class="btn-ghost">Open Logs Folder</button>
+          </div>
+        </div>
+
+        <div class="filter-pills" id="histFilterPills">
+          <button class="filter-pill active" data-hf="all">All</button>
+          <button class="filter-pill" data-hf="ssh">SSH Runs</button>
+          <button class="filter-pill" data-hf="serial">Serial Runs</button>
+          <button class="filter-pill" data-hf="sessions">Console Logs</button>
+          <span style="flex:1"></span>
+          <button id="histCompareBtn" class="btn-accent-sm hidden">Compare 2 Selected</button>
+          <button id="histZipAllBtn" class="btn-ghost-sm hidden">ZIP Run</button>
+          <button id="histZipCfgBtn" class="btn-ghost-sm hidden">ZIP Configs Only</button>
+          <button id="histRetryBtn" class="btn-ghost-sm hidden">Load Failed to SSH</button>
+          <button id="histOpenSelBtn" class="btn-ghost-sm hidden">Open Folder</button>
+        </div>
+
+        <div class="history-grid">
+          <div class="hist-col" id="histRunsList"></div>
+          <div class="hist-col hist-tree-col" id="histFileTree"><div class="muted-pad">Select a run to inspect its organized <code>configs/</code> &amp; <code>devices/</code> folders.</div></div>
+          <div class="hist-col hist-viewer-col">
+            <div class="viewer-head">
+              <span id="histViewerTitle" class="mono muted-text">File / Diff Preview</span>
+              <button id="histCopyBtn" class="mini-pill hidden">Copy</button>
+            </div>
+            <pre id="histViewer" class="viewer-body">Select any file to view it here, or tick two runs / click Compare to inspect configuration differences.</pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. TOOLS & DOCTOR WORKSPACE -->
+    <section id="ws-tools" class="workspace-view" aria-label="Tools and Doctor">
+      <div class="tools-scroll">
+        <div class="ws-header">
+          <div>
+            <h1 class="ws-title">Tools, Hotplug &amp; Diagnostics</h1>
+            <p class="ws-sub">Everything built in — zero CLI popups needed. Configure USB serial auto-open, inventories, vault, and check system health.</p>
+          </div>
+          <div class="ws-header-actions">
+            <button id="toolsRefreshBtn" class="btn-ghost">Refresh Status</button>
+            <button id="toolsOpenDataBtn" class="btn-ghost">Open Data Folder</button>
+          </div>
+        </div>
+
+        <div id="doctorCards" class="doctor-grid"></div>
+
+        <div class="tools-two-col">
+          <!-- Visual USB Serial Hotplug Settings -->
+          <div class="card">
+            <div class="card-head-inline">
+              <span class="card-title">USB Serial Hotplug Auto-Open</span>
+              <span id="hotplugServiceBadge" class="pill-info">Checking…</span>
+            </div>
+            <p class="card-sub">When a USB serial cable is plugged in, choose what pops up automatically.</p>
+            <div class="form-stack">
+              <div class="field">
+                <label>On USB Cable Plug-In</label>
+                <select id="hpMode">
+                  <option value="ask">Ask with Popup (Log → NetDesk Studio / No Log → Aether Terminal)</option>
+                  <option value="netdesk">Always Open NetDesk Studio (with logging &amp; serial menu)</option>
+                  <option value="aether">Always Open Aether Terminal (raw console, no log)</option>
+                  <option value="wezterm">Legacy WezTerm Window</option>
+                </select>
+              </div>
+              <div class="form-row-2">
+                <div class="field">
+                  <label>Default Baud Rate</label>
+                  <input id="hpDefaultBaud" type="number" min="300" max="4000000" value="9600" />
+                </div>
+                <div class="field">
+                  <label>Auto-Log Directory</label>
+                  <input id="hpLogDir" type="text" placeholder="logs/serial/sessions" />
+                </div>
+              </div>
+              <div class="form-checks">
+                <label class="drawer-check"><input type="checkbox" id="hpNotify" checked /><span>Desktop notifications on plug/unplug</span></label>
+                <label class="drawer-check"><input type="checkbox" id="hpLog" checked /><span>Log device output by default</span></label>
+              </div>
+              <div class="field">
+                <label>Per-Adapter Baud Overrides (JSON map: serial / path / vid:pid → baud)</label>
+                <textarea id="hpBaudMap" class="mono-area" rows="3" placeholder='{"/dev/ttyUSB0": 115200}'></textarea>
+              </div>
+              <div class="btn-row">
+                <button id="hpSaveBtn" class="btn-primary">Save Settings</button>
+                <button id="hpToggleSvcBtn" class="btn-ghost">Enable Service</button>
+                <button id="hpRestartSvcBtn" class="btn-ghost">Restart Service</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- In-Memory Vault & Saved Inventories -->
+          <div class="stack-col">
+            <div class="card">
+              <div class="card-head-inline">
+                <span class="card-title">In-Memory Credential Vault</span>
+                <button id="vaultClearAllBtn" class="mini-pill danger-pill">Forget All</button>
+              </div>
+              <p class="card-sub">Passwords stay strictly in backend RAM for this session only and are never saved to disk or browser storage.</p>
+              <div id="toolsVaultList" class="compact-list"></div>
+            </div>
+
+            <div class="card">
+              <div class="card-head-inline">
+                <span class="card-title">Saved CSV Inventories</span>
+                <button id="invOpenFolderBtn" class="mini-pill">Refresh</button>
+              </div>
+              <div id="toolsInvList" class="compact-list"></div>
+            </div>
+
+            <div class="card">
+              <div class="card-head-inline">
+                <span class="card-title">Storage Backend (Optional PostgreSQL)</span>
+                <span id="storageModeBadge" class="pill-info">Local JSON</span>
+              </div>
+              <p id="storageDetailText" class="card-sub">Portable local JSON files (zero database setup required). Optionally share a PostgreSQL server across NetDesk (<code>netdesk</code> schema) &amp; Aether Terminal (<code>aether_terminal</code> schema).</p>
+              <div class="form-stack">
+                <label class="drawer-check"><input type="checkbox" id="storagePgEnabled" /><span>Enable Shared PostgreSQL</span></label>
+                <input id="storagePgDsn" type="text" placeholder="postgresql://user@127.0.0.1:5432/netops_suite" autocomplete="off" />
+                <div class="btn-row">
+                  <button id="storageSaveBtn" class="btn-primary btn-sm">Save &amp; Test Connection</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Kali-Style Live Command Suggestion Bar (Live Consoles) -->
+  <div id="liveSuggestBar" class="live-suggest-bar hidden" role="region" aria-label="Live command suggestions">
+    <span class="suggest-label">Suggest</span>
+    <span id="liveSuggestPrefix" class="suggest-prefix"></span>
+    <div id="liveSuggestList" class="suggest-list"></div>
+    <span class="suggest-hint"><kbd>Alt+→</kbd> / <kbd>Ctrl+Space</kbd></span>
+  </div>
+
+  <!-- Bottom 24px Status Bar (matches Aether Terminal) -->
+  <footer class="term-status-bar">
+    <div class="status-left">
+      <span id="statusRunPill" class="status-pill hidden"></span>
+      <span id="statusUsb" class="status-item mono">USB: 0</span>
+      <span id="statusVault" class="status-item muted">Vault: 0 groups</span>
+      <span id="statusLocked" class="status-locked hidden">READ-ONLY</span>
+      <span id="statusBroadcast" class="status-broadcast hidden">BROADCAST</span>
+    </div>
+    <div class="status-right">
+      <span class="ui-zoom-group" title="Adjust NetDesk app text size">
+        <button id="statusUiDecBtn" class="status-link" aria-label="Decrease app text size">A−</button>
+        <span id="statusUiSizeLabel" class="status-item muted" style="font-size:10.5px">14px</span>
+        <button id="statusUiIncBtn" class="status-link" aria-label="Increase app text size">A+</button>
+      </span>
+      <button id="statusSuggestBtn" class="status-link" title="Toggle Kali-style live command suggestions">Suggest: ON</button>
+      <button id="statusThemeBtn" class="status-link" title="Switch Theme (Ctrl+,)">Obsidian Cyber</button>
+      <button id="statusPacksBtn" class="status-link">Packs <kbd>Ctrl+Shift+S</kbd></button>
+      <button id="statusPaletteBtn" class="status-link">Palette <kbd>Ctrl+Shift+P</kbd></button>
+      <button id="statusSettingsBtn" class="status-link">Settings <kbd>Ctrl+,</kbd></button>
+      <button id="statusHelpBtn" class="status-link">Shortcuts <kbd>?</kbd></button>
+    </div>
+  </footer>
+
+  <!-- Appearance & Settings Slide-Over Drawer (Ctrl+,) -->
+  <aside id="settingsDrawer" class="settings-drawer hidden" role="dialog" aria-label="Appearance and Settings">
+    <div class="drawer-head">
+      <span>Appearance &amp; Settings</span>
+      <button id="closeSettingsBtn" class="icon-btn" aria-label="Close">×</button>
+    </div>
+    <div class="drawer-body">
+      <div class="pop-section">
+        <div class="pop-label">App Text Size <span id="uiFontSizeVal" class="pop-val">14px</span></div>
+        <div class="filter-pills" id="uiSizePresets">
+          <button type="button" class="filter-pill" data-ui-size="12">Compact</button>
+          <button type="button" class="filter-pill active" data-ui-size="14">Standard</button>
+          <button type="button" class="filter-pill" data-ui-size="16">Comfortable</button>
+          <button type="button" class="filter-pill" data-ui-size="18">Large</button>
+        </div>
+        <div class="slider-row" style="margin-top:6px">
+          <input id="uiFontSizeSlider" type="range" min="12" max="20" step="0.5" value="14" />
+          <button id="uiDecBtn" type="button" class="step-btn">A−</button>
+          <button id="uiResetBtn" type="button" class="step-btn">14</button>
+          <button id="uiIncBtn" type="button" class="step-btn">A+</button>
+        </div>
+      </div>
+
+      <div class="pop-section">
+        <div class="pop-label">Color Theme <span id="activeThemeName" class="pop-val">Obsidian Cyber</span></div>
+        <div id="themeFilterRow" class="filter-pills">
+          <button class="filter-pill active" data-theme-cat="all">All</button>
+          <button class="filter-pill" data-theme-cat="white">White</button>
+          <button class="filter-pill" data-theme-cat="cream">Cream</button>
+          <button class="filter-pill" data-theme-cat="blue">Blue</button>
+          <button class="filter-pill" data-theme-cat="dark">Dark</button>
+        </div>
+        <div id="termThemeGrid" class="term-theme-grid"></div>
+      </div>
+
+      <div class="pop-section">
+        <div class="pop-label">Developer Font <span id="activeFontName" class="pop-val">Cascadia Code</span></div>
+        <div id="termFontList" class="term-font-list"></div>
+      </div>
+
+      <div class="pop-section">
+        <div class="pop-label">Console Font Size <span id="termFontSizeVal" class="pop-val">15px</span></div>
+        <div class="slider-row">
+          <input id="termFontSizeSlider" type="range" min="11" max="28" step="0.5" value="15" />
+          <button id="termDecBtn" class="step-btn">A−</button>
+          <button id="termResetBtn" class="step-btn">15</button>
+          <button id="termIncBtn" class="step-btn">A+</button>
+        </div>
+      </div>
+
+      <div class="pop-section">
+        <div class="pop-label">Line Height</div>
+        <div class="seg-triple">
+          <button class="seg-btn" data-term-lh="1.05">Tight</button>
+          <button class="seg-btn" data-term-lh="1.14">Normal</button>
+          <button class="seg-btn" data-term-lh="1.28">Relaxed</button>
+        </div>
+      </div>
+
+      <div class="pop-section">
+        <div class="pop-label">Letter Spacing <span id="termLetterSpacingVal" class="pop-val">0px</span></div>
+        <div class="slider-row">
+          <input id="termLetterSpacingSlider" type="range" min="-0.5" max="2.0" step="0.25" value="0" />
+        </div>
+      </div>
+
+      <div class="pop-section">
+        <div class="pop-label">Pane Padding</div>
+        <div class="seg-triple">
+          <button class="seg-btn" data-term-pad="6">Compact</button>
+          <button class="seg-btn" data-term-pad="12">Normal</button>
+          <button class="seg-btn" data-term-pad="18">Spacious</button>
+        </div>
+      </div>
+
+      <div class="pop-section">
+        <div class="pop-label">Cursor Style</div>
+        <div class="seg-triple">
+          <button class="seg-btn" data-cursor="block">Block</button>
+          <button class="seg-btn" data-cursor="bar">Bar</button>
+          <button class="seg-btn" data-cursor="underline">Underline</button>
+        </div>
+      </div>
+
+      <div class="pop-section">
+        <div class="pop-label">Workspace Profiles <button id="saveWorkspaceProfileBtn" type="button" class="mini-pill">+ Save Current</button></div>
+        <div id="workspaceProfileList" class="workspace-profile-list"></div>
+      </div>
+
+      <div class="pop-section">
+        <div class="pop-label">Behavior</div>
+        <div class="drawer-checks">
+          <label class="drawer-check"><input type="checkbox" id="liveSuggestCheck" checked /><span>Live command suggestions (Huawei / Cisco / Linux)</span></label>
+          <label class="drawer-check"><input type="checkbox" id="cursorBlinkCheck" checked /><span>Blinking cursor</span></label>
+          <label class="drawer-check"><input type="checkbox" id="copyOnSelectCheck" /><span>Auto-copy on selection</span></label>
+        </div>
+      </div>
+
+      <div class="pop-section">
+        <div class="pop-label">Theme &amp; UI Backup</div>
+        <div class="backup-row">
+          <button id="exportConfigBtn" class="mini-pill">Export JSON</button>
+          <button id="importConfigBtn" class="mini-pill">Import JSON</button>
+          <button id="resetConfigBtn" class="mini-pill danger-pill">Reset</button>
+          <input type="file" id="importConfigFile" accept=".json" class="hidden" />
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Command Packs, Custom Dictionary & Profiles Slide-Over Drawer (Ctrl+Shift+S) -->
+  <aside id="packsDrawer" class="settings-drawer hidden" role="dialog" aria-label="Command Packs, Dictionary and SSH Profiles">
+    <div class="drawer-head">
+      <div class="drawer-tabs">
+        <button id="drawerTabPacks" class="drawer-tab-btn active">Packs</button>
+        <button id="drawerTabDict" class="drawer-tab-btn">Dictionary</button>
+        <button id="drawerTabProfiles" class="drawer-tab-btn">Bookmarks</button>
+      </div>
+      <button id="closePacksBtn" class="icon-btn" aria-label="Close">×</button>
+    </div>
+    <div class="drawer-body">
+      <div id="packsPanel" class="drawer-panel">
+        <div class="snippet-toolbar">
+          <input id="packSearchInput" type="search" class="drawer-search" placeholder="Search packs or commands..." />
+          <button id="toggleNewPackBtn" class="mini-pill active">+ New</button>
+        </div>
+        <div id="packCatChips" class="filter-pills"></div>
+        <div id="packSubChips" class="filter-pills subchips"></div>
+        <form id="packForm" class="snippet-form hidden">
+          <input id="packEditId" type="hidden" />
+          <input id="packNameInput" type="text" placeholder="Pack name (e.g. Core Switch Pre-Cutover)" required />
+          <div class="snippet-form-grid">
+            <select id="packPlatformInput"></select>
+            <input id="packCategoryInput" type="text" placeholder="Category (e.g. Routing)" value="Custom" />
+          </div>
+          <input id="packSubcategoryInput" type="text" placeholder="Subcategory (e.g. Optical / OSPF / BGP)" value="General" />
+          <textarea id="packCmdsInput" rows="4" placeholder="One command per line..." required></textarea>
+          <div class="btn-row">
+            <button type="submit" class="mini-pill active" style="flex:1">Save Pack</button>
+            <button type="button" id="cancelPackBtn" class="mini-pill">Cancel</button>
+          </div>
+        </form>
+        <div id="packsList" class="snippets-list"></div>
+      </div>
+
+      <div id="dictPanel" class="drawer-panel hidden">
+        <div class="snippet-toolbar">
+          <input id="dictSearchInput" type="search" class="drawer-search" placeholder="Search alias, command, category..." />
+          <button id="toggleNewDictBtn" class="mini-pill active">+ Add</button>
+        </div>
+        <div id="dictCatChips" class="filter-pills"></div>
+        <div id="dictSubChips" class="filter-pills subchips"></div>
+        <form id="dictForm" class="snippet-form hidden">
+          <input id="dictEditId" type="hidden" />
+          <div class="snippet-form-grid">
+            <input id="dictAliasInput" type="text" placeholder="Alias (e.g. hw-opt)" required />
+            <select id="dictPlatformInput"></select>
+          </div>
+          <div class="snippet-form-grid">
+            <input id="dictCategoryInput" type="text" placeholder="Category (e.g. Routing)" required />
+            <input id="dictSubcategoryInput" type="text" placeholder="Subcategory (e.g. BGP)" required />
+          </div>
+          <input id="dictCommandInput" type="text" placeholder="Full command (e.g. display bgp peer)" required />
+          <input id="dictDescInput" type="text" placeholder="Short description / notes" />
+          <div class="btn-row">
+            <button type="submit" class="mini-pill active" style="flex:1">Save Entry</button>
+            <button type="button" id="cancelDictBtn" class="mini-pill">Cancel</button>
+          </div>
+        </form>
+        <div id="dictList" class="snippets-list"></div>
+      </div>
+
+      <div id="profilesPanel" class="drawer-panel hidden">
+        <div class="pop-section">
+          <div class="pop-label">Device Bookmarks <span class="pop-val">Shared · Fernet Encrypted</span></div>
+          <div class="snippet-toolbar">
+            <input id="bmSearchInput" type="search" class="drawer-search" placeholder="Search customer, host, user..." autocomplete="off" />
+            <button id="toggleNewBmBtn" type="button" class="mini-pill active">+ Add</button>
+          </div>
+          <div class="btn-row" style="margin-bottom:6px">
+            <button id="bmLoadCatBtn" type="button" class="mini-pill active" style="flex:1" title="Load filtered bookmarks &amp; credentials into SSH Collections">Load Filtered to SSH Collections</button>
+          </div>
+          <form id="bmForm" class="snippet-form hidden">
+            <input id="bmEditId" type="hidden" value="" />
+            <input id="bmNameInput" type="text" placeholder="Device Name (e.g. Core-SW-01)" required maxlength="80" />
+            <div class="snippet-form-grid">
+              <input id="bmCategoryInput" list="bmCategoryList" type="text" placeholder="Category (e.g. Customer A)" required maxlength="48" />
+              <input id="bmSubcategoryInput" list="bmSubcategoryList" type="text" placeholder="Subcategory (e.g. Core)" required maxlength="48" />
+            </div>
+            <datalist id="bmCategoryList"></datalist>
+            <datalist id="bmSubcategoryList"></datalist>
+            <div class="snippet-form-grid">
+              <input id="bmHostInput" type="text" placeholder="Host / IP (e.g. 10.10.1.1)" required />
+              <input id="bmPortInput" type="number" min="1" max="65535" value="22" placeholder="Port" />
+            </div>
+            <div class="snippet-form-grid">
+              <select id="bmPlatformInput">
+                <option value="huawei">Huawei VRP</option>
+                <option value="cisco_ios">Cisco IOS / IOS-XE</option>
+                <option value="cisco_nxos">Cisco NX-OS</option>
+                <option value="cisco_asa">Cisco ASA</option>
+                <option value="fortinet">FortiGate</option>
+                <option value="juniper">Juniper JunOS</option>
+                <option value="mikrotik">MikroTik</option>
+                <option value="linux">Linux / SSH</option>
+                <option value="generic">Generic</option>
+              </select>
+              <input id="bmUserInput" type="text" placeholder="Username" autocomplete="off" />
+            </div>
+            <input id="bmPasswordInput" type="password" placeholder="Password (encrypted locally with 0600 key)" autocomplete="new-password" />
+            <label id="bmClearPwWrap" class="drawer-check hidden" style="font-size:11px"><input type="checkbox" id="bmClearPwCheck" /><span>Clear saved password</span></label>
+            <input id="bmNotesInput" type="text" placeholder="Notes (optional)" maxlength="240" />
+            <div class="btn-row">
+              <button type="submit" class="mini-pill active" style="flex:1">Save Device</button>
+              <button type="button" id="cancelBmBtn" class="mini-pill">Cancel</button>
+            </div>
+          </form>
+          <div id="bmCatChips" class="filter-pills"></div>
+          <div id="bmSubChips" class="filter-pills subchips"></div>
+          <div id="bmList" class="snippets-list"></div>
+        </div>
+        <details class="pop-section collapsible-sec">
+          <summary class="pop-label" style="cursor:pointer">SSH Config Hosts (~/.ssh/config)</summary>
+          <div id="sshProfilesDrawerList" class="profiles-list" style="margin-top:6px"></div>
+        </details>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Command Palette (Ctrl+Shift+P) -->
+  <div id="paletteModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="palette-card">
+      <input id="paletteInput" type="search" placeholder="Type a workspace, action, theme, font, SSH host, or preset..." autocomplete="off" />
+      <div id="paletteList" class="palette-list"></div>
+    </div>
+  </div>
+
+  <!-- Live Serial Tab Preset Collect Modal -->
+  <div id="serialCollectModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-head">
+        <span>Run Pre-Built Serial Log Collection</span>
+        <button id="closeSerCollectModalBtn" class="icon-btn">×</button>
+      </div>
+      <p class="card-sub">Temporarily pauses this console tab, collects clean hostname-renamed logs, and automatically resumes the live console.</p>
+      <div class="form-stack">
+        <div class="form-row-2">
+          <div class="field"><label>Platform</label><select id="scPlatform"></select></div>
+          <div class="field"><label>Pre-Built Preset</label><select id="scPreset"></select></div>
+        </div>
+        <div class="form-row-2">
+          <div class="field"><label>Username (optional)</label><input id="scUser" type="text" placeholder="Blank if already logged in" /></div>
+          <div class="field"><label>Password (optional)</label><input id="scPass" type="password" placeholder="RAM only" /></div>
+        </div>
+        <div class="field"><label>Commands (editable — pick preset or type custom)</label><textarea id="scCommands" class="mono-area" rows="5" placeholder="One command per line..."></textarea></div>
+        <div class="btn-row">
+          <button id="scStartBtn" class="btn-primary" style="flex:1">Start Serial Collection</button>
+          <button id="scCancelBtn" class="btn-ghost">Cancel</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Console Pane Right-Click Menu -->
+  <div id="termContextMenu" class="ctx-menu hidden" role="menu">
+    <button class="ctx-item" data-action="copy"><span>Copy Selection</span><kbd>Ctrl+Shift+C</kbd></button>
+    <button class="ctx-item" data-action="paste"><span>Paste</span><kbd>Ctrl+Shift+V</kbd></button>
+    <div class="ctx-sep"></div>
+    <button class="ctx-item" data-action="split-row"><span>Split Right</span><kbd>Alt+\</kbd></button>
+    <button class="ctx-item" data-action="split-col"><span>Split Down</span><kbd>Alt+-</kbd></button>
+    <button class="ctx-item" data-action="lock"><span id="ctxLockLabel">Lock Pane (Read-Only)</span><kbd>Alt+l</kbd></button>
+    <button class="ctx-item" data-action="export-log"><span>Export Pane Log (.txt)</span></button>
+    <button class="ctx-item" data-action="clear"><span>Clear Scrollback</span><kbd>Ctrl+Shift+K</kbd></button>
+    <button class="ctx-item danger" data-action="close"><span>Close Pane</span><kbd>Alt+w</kbd></button>
+  </div>
+
+  <!-- Tab Right-Click Menu -->
+  <div id="tabContextMenu" class="ctx-menu hidden" role="menu">
+    <button class="ctx-item" data-action="rename"><span>Rename Tab</span></button>
+    <div class="ctx-sep"></div>
+    <div class="tab-color-picker">
+      <span class="tab-color-label">Tab Color</span>
+      <div class="tab-color-row">
+        <button class="tab-color-swatch" data-tab-color="" style="background:transparent"></button>
+        <button class="tab-color-swatch" data-tab-color="#3b82f6" style="background:#3b82f6"></button>
+        <button class="tab-color-swatch" data-tab-color="#06b6d4" style="background:#06b6d4"></button>
+        <button class="tab-color-swatch" data-tab-color="#10b981" style="background:#10b981"></button>
+        <button class="tab-color-swatch" data-tab-color="#f59e0b" style="background:#f59e0b"></button>
+        <button class="tab-color-swatch" data-tab-color="#f43f5e" style="background:#f43f5e"></button>
+        <button class="tab-color-swatch" data-tab-color="#8b5cf6" style="background:#8b5cf6"></button>
+      </div>
+    </div>
+    <div class="ctx-sep"></div>
+    <button class="ctx-item danger" data-action="close-tab"><span>Close Tab</span></button>
+  </div>
+
+  <!-- Shortcuts Modal -->
+  <div id="shortcutsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-head"><span>NetDesk Studio Shortcuts</span><button id="closeModalBtn" class="icon-btn">×</button></div>
+      <div class="shortcut-grid">
+        <div><kbd>Alt+1..5</kbd></div><div>Switch Workspaces (SSH / Serial / Consoles / History / Tools)</div>
+        <div><kbd>Ctrl+,</kbd> / <kbd>Ctrl+Shift+P</kbd></div><div>Appearance Settings / Command Palette</div>
+        <div><kbd>Ctrl+Shift+S</kbd> / <kbd>Alt+f</kbd></div><div>Command Packs &amp; SSH Profiles / Zen Mode</div>
+        <div><kbd>Ctrl+Shift+F</kbd> / <kbd>Ctrl+Shift+K</kbd></div><div>Find in Console / Clear Scrollback</div>
+        <div><kbd>Ctrl+=</kbd> / <kbd>-</kbd> / <kbd>0</kbd></div><div>Zoom Console Font Size</div>
+        <div><kbd>Alt+\</kbd> / <kbd>Alt+-</kbd> / <kbd>Alt+z</kbd></div><div>Split Right / Split Down / Zoom Pane</div>
+        <div><kbd>Alt+l</kbd> / <kbd>Alt+w</kbd></div><div>Lock Read-Only / Close Pane</div>
+        <div><kbd>Alt+Space</kbd></div><div>Open Console Tab Switcher Dropdown</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Hidden file inputs -->
+  <input type="file" id="csvImportInput" accept=".csv" class="hidden" />
+  <input type="file" id="planLoadInput" accept=".json" class="hidden" />
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script src="/static/vendor/xterm/xterm.js"></script>
+  <script src="/static/vendor/xterm/addon-fit.js"></script>
+  <script src="/static/vendor/xterm/addon-web-links.js"></script>
+  <script src="/static/vendor/xterm/addon-search.js"></script>
+  <script src="/static/vendor/xterm/addon-webgl.js"></script>
+  <script src="/static/themes.js?v=20261219e"></script>
+  <script src="/static/app.js?v=20261219e"></script>
+</body>
+</html>

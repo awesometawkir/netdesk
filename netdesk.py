@@ -26,12 +26,30 @@ from rich.table import Table
 from serial.tools import list_ports
 
 from netdesk_paths import data_root, RESOURCE_ROOT
+from netdesk_naming import (
+    detect_hostname,
+    discover_summaries,
+    file_timestamp,
+    make_run_dir,
+    unique_dir,
+    unique_path,
+)
 
 ROOT = data_root()
 RUNS = ROOT / 'logs' / 'netdesk'
 GROUPS = ROOT / 'inventories'
 console = Console(highlight=False, markup=False)
-from netdesk_presets import PRESETS, SCENARIOS, PLATFORMS, available_presets, get_commands
+from netdesk_presets import (
+    PRESETS,
+    SCENARIOS,
+    PLATFORMS,
+    SERIAL_PRESETS,
+    SERIAL_SCENARIOS,
+    available_presets,
+    available_serial_presets,
+    get_commands,
+    get_serial_commands,
+)
 
 CONFIG_COMMANDS = {v['config'][0] for v in PRESETS.values()}
 CLI_ERROR = re.compile(r'(?im)^\s*(?:%\s*(?:invalid|error|unknown|incomplete|ambiguous)|error:|unrecognized command|unknown command|command parse error|permission denied|syntax error|bad command name|expected end of command|#error exporting)')
@@ -215,6 +233,9 @@ def collect_one(device, commands, run_dir, username, password, timeout=1200,
     stage = 'connecting'
     secret_values = [password] if password else []
     state = {'connection': None, 'command_started': None, 'long': False, 'abort': None}
+    detected_prompt = None
+    collected_outputs = []
+    config_text = None
     finished = threading.Event()
 
     def clean_error(error):
@@ -286,6 +307,8 @@ def collect_one(device, commands, run_dir, username, password, timeout=1200,
             state['long'] = is_long
             state['command_started'] = time.monotonic()
             prompt = connection.find_prompt()
+            if prompt:
+                detected_prompt = prompt
             output = connection.send_command(
                 command, expect_string=r'(?m)^' + re.escape(prompt.strip()) + r'\s*$',
                 read_timeout=diagnostic_timeout if is_long else timeout,
@@ -294,9 +317,11 @@ def collect_one(device, commands, run_dir, username, password, timeout=1200,
             state['command_started'] = None
             output_path = folder / f'{index:02d}-{slug(command)}.txt'
             output_path.write_text(output + '\n', encoding='utf-8')
+            collected_outputs.append(output)
             entry.update(status='command_error' if CLI_ERROR.search(output) else 'ok', file=output_path.name, finished=stamp())
             if command in CONFIG_COMMANDS and entry['status'] == 'ok':
-                (folder / 'configuration.txt').write_text(output + '\n', encoding='utf-8')
+                config_text = output + '\n'
+                (folder / 'configuration.txt').write_text(config_text, encoding='utf-8')
             atomic_json(folder / 'result.json', result)
         else:
             result['status'] = 'ok' if all(c['status'] == 'ok' for c in result['commands']) else 'command_error'
@@ -321,19 +346,79 @@ def collect_one(device, commands, run_dir, username, password, timeout=1200,
                 connection.disconnect()
             except Exception:
                 _abort_connection(connection)
+        # Detect real device hostname, timestamp files, and organize into devices/ & configs/ when present.
+        hostname = detect_hostname(
+            prompt=detected_prompt,
+            outputs=([config_text] if config_text else []) + collected_outputs,
+            fallback=device['name'],
+            platform=device['device_type'],
+        )
+        tstamp = file_timestamp()
+        result['detected_hostname'] = hostname
+        result['file_stamp'] = tstamp
         result['finished'] = stamp()
+
+        for entry in result['commands']:
+            fname = entry.get('file')
+            if fname:
+                src = folder / fname
+                if src.is_file():
+                    new_name = f'{hostname}_{tstamp}_{fname}'
+                    dst = unique_path(folder / new_name)
+                    try:
+                        src.rename(dst)
+                        entry['file'] = dst.name
+                    except OSError:
+                        pass
+
+        if config_text is not None:
+            renamed_cfg = unique_path(folder / f'{hostname}_{tstamp}_config.txt')
+            try:
+                renamed_cfg.write_text(config_text, encoding='utf-8')
+                result['config_file'] = renamed_cfg.name
+            except OSError:
+                result['config_file'] = 'configuration.txt'
+            configs_dir = run_dir / 'configs'
+            if configs_dir.is_dir():
+                flat_cfg = unique_path(configs_dir / f'{hostname}_{tstamp}.txt')
+                try:
+                    flat_cfg.write_text(config_text, encoding='utf-8')
+                    result['flat_config'] = f'configs/{flat_cfg.name}'
+                except OSError:
+                    pass
+
+        if log_path.is_file():
+            result['session_log'] = 'session.log'
+            if (run_dir / 'devices').is_dir():
+                # In organized runs, also keep a hostname-stamped session copy name? No — keep session.log reference or copy cleanly via rename.
+                # Keep session.log so existing tools work, and save hostname-named file inside the organized device folder.
+                named_log = unique_path(folder / f'{hostname}_{tstamp}_session.log')
+                try:
+                    shutil.copyfile(log_path, named_log)
+                    result['session_log'] = named_log.name
+                except OSError:
+                    pass
+
+        devices_dir = run_dir / 'devices'
+        if devices_dir.is_dir():
+            target_dir = unique_dir(devices_dir / f"{hostname}_{slug(device['ip'])}")
+            try:
+                shutil.move(str(folder), str(target_dir))
+                folder = target_dir
+                result['folder'] = f'devices/{folder.name}'
+            except OSError:
+                pass
         atomic_json(folder / 'result.json', result)
     return result
 
 
 def run_collection(devices, preset, custom, username, password, workers=4, timeout=1200,
-                   diagnostic_timeout=7200, strict=False, runs_dir=None):
+                   diagnostic_timeout=7200, strict=False, runs_dir=None, run_name=None):
     for device in devices:
         commands_for(device, preset, custom)
     base = runs_dir or RUNS
     base.mkdir(parents=True, exist_ok=True, mode=0o700)
-    run_dir = base / datetime.now().strftime('%Y%m%d-%H%M%S-%f')
-    run_dir.mkdir(mode=0o700)
+    run_dir = make_run_dir(base, run_name or preset)
     manifest = {'version': 1, 'started': stamp(), 'status': 'running', 'preset': preset,
                 'custom_commands': custom, 'devices': devices, 'strict_host_keys': strict,
                 'timeout': timeout, 'diagnostic_timeout': diagnostic_timeout, 'results': []}
@@ -466,7 +551,7 @@ def read_summary(path):
 
 
 def history():
-    return sorted(RUNS.glob('*/summary.json'), reverse=True)
+    return discover_summaries(RUNS)
 
 
 def select_run(label='Select a run'):
@@ -514,13 +599,18 @@ def compare_runs(old_path, new_path):
         if not previous or 'folder' not in previous or 'folder' not in result:
             continue
         before = old_root / previous['folder'] / 'configuration.txt'
+        if not before.exists() and previous.get('config_file'):
+            before = old_root / previous['folder'] / previous['config_file']
         after = new_root / result['folder'] / 'configuration.txt'
+        if not after.exists() and result.get('config_file'):
+            after = new_root / result['folder'] / result['config_file']
         if not before.exists() or not after.exists():
             continue
         compared += 1
+        label = result.get('detected_hostname') or device['name'] or device['ip']
         diff = list(difflib.unified_diff(before.read_text().splitlines(True), after.read_text().splitlines(True),
-                                       fromfile=f"{device['ip']} / {old_root.name}", tofile=f"{device['ip']} / {new_root.name}"))
-        sections.append(''.join(diff) if diff else f"{device['ip']}: no configuration differences\n")
+                                       fromfile=f"{label} ({device['ip']}) / {old_root.name}", tofile=f"{label} ({device['ip']}) / {new_root.name}"))
+        sections.append(''.join(diff) if diff else f"{label} ({device['ip']}): no configuration differences\n")
     if not compared:
         return 'No matching configuration backups in these runs. Use Configuration backup or Full diagnostics first.\n'
     return f'Compared {compared} device configuration(s). Raw text comparison includes device timestamps.\n\n' + '\n'.join(sections)
@@ -742,6 +832,9 @@ def main(argv=None):
                     console.print(f'  {preset}: {SCENARIOS[preset]} — ' + '; '.join(commands))
             return 0
         if args.action == 'gui':
+            launcher = RESOURCE_ROOT / 'netdesk-gui'
+            if launcher.exists() and os.access(launcher, os.X_OK):
+                return subprocess.call([str(launcher)])
             from netdesk_gui import main as gui_main
             return gui_main()
         if args.action == 'batch':

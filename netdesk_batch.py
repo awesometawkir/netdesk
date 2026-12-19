@@ -12,6 +12,7 @@ from datetime import datetime
 from pathlib import Path
 
 import netdesk as n
+from netdesk_naming import make_run_dir
 
 
 def make_jobs(scenario, targets, platform='huawei', port=22, preset='quick', commands=None, credential_group=None, devices=None):
@@ -112,7 +113,7 @@ class AnyEvent:
 
 
 def run_batch(jobs, vault, workers=4, timeout=1200, diagnostic_timeout=7200, strict=False,
-              stop=None, on_event=None, runs_dir=None, idle_timeout=180, cancel=None):
+              stop=None, on_event=None, runs_dir=None, idle_timeout=180, cancel=None, run_name=None):
     """``cancel`` maps job id -> threading.Event to stop one device without stopping the run."""
     jobs = validate_jobs(jobs)
     validate_credentials(jobs, vault)
@@ -122,9 +123,10 @@ def run_batch(jobs, vault, workers=4, timeout=1200, diagnostic_timeout=7200, str
     emit = on_event or (lambda event: None)
     base = Path(runs_dir or n.RUNS)
     base.mkdir(parents=True, exist_ok=True, mode=0o700)
-    run_dir = base / (datetime.now().strftime('%Y%m%d-%H%M%S-%f') + '-batch')
-    run_dir.mkdir(mode=0o700)
-    manifest = {'version': 1, 'started': n.stamp(), 'status': 'running', 'preset': 'batch',
+    scenarios = list(dict.fromkeys(j['scenario'] for j in jobs))
+    label = run_name or (scenarios[0] if len(scenarios) == 1 else f'{len(scenarios)}-scenarios')
+    run_dir = make_run_dir(base, label)
+    manifest = {'version': 1, 'started': n.stamp(), 'status': 'running', 'preset': 'batch', 'run_name': label,
                 'custom_commands': None, 'devices': [j['device'] for j in jobs], 'jobs': jobs,
                 'strict_host_keys': strict, 'timeout': timeout, 'diagnostic_timeout': diagnostic_timeout, 'results': []}
     n.atomic_json(run_dir / 'summary.json', manifest)
@@ -186,9 +188,9 @@ def run_batch(jobs, vault, workers=4, timeout=1200, diagnostic_timeout=7200, str
         n.atomic_json(run_dir / 'summary.json', manifest)
         with (run_dir / 'summary.csv').open('w', newline='', encoding='utf-8') as stream:
             writer = csv.writer(stream)
-            writer.writerow(['scenario', 'device', 'ip', 'status', 'error'])
+            writer.writerow(['scenario', 'device', 'detected_hostname', 'ip', 'status', 'error'])
             for result in manifest['results']:
-                writer.writerow([result['scenario'], result['device']['name'], result['device']['ip'], result['status'], result.get('error', '')])
+                writer.writerow([result['scenario'], result['device']['name'], result.get('detected_hostname', ''), result['device']['ip'], result['status'], result.get('error', '')])
     return run_dir, manifest
 
 

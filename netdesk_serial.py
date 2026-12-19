@@ -6,6 +6,7 @@ import csv
 import hashlib
 import os
 import re
+import shutil
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -14,6 +15,7 @@ from pathlib import Path
 
 import serial
 import netdesk as n
+from netdesk_naming import detect_hostname, file_timestamp, make_run_dir, unique_dir, unique_path
 from netdesk_serial_ownership import PortLease
 
 # Session-only pagination settings. FortiOS uses pager handling rather than changing console configuration.
@@ -100,7 +102,7 @@ def validate_jobs(jobs, reserved_ports=()):
         if platform not in n.PRESETS:
             raise ValueError(f'Unsupported platform: {platform}')
         preset = job.get('preset', 'quick')
-        commands = job.get('commands') or n.get_commands(platform, preset)
+        commands = job.get('commands') or n.get_serial_commands(platform, preset)
         if not isinstance(commands, list) or not commands or any(not isinstance(c, str) or not c.strip() or any(x in c for x in '\r\n\x00') for c in commands):
             raise ValueError('Commands must be nonempty, single-line strings.')
         # A whitelist prevents credentials supplied accidentally in a job from being persisted.
@@ -221,12 +223,16 @@ def collect_port(job, credentials, run_dir, stop, emit, login_timeout=30, timeou
     log = RedactedWriter(folder / 'session.log', secrets)
     session = None
     writer = None
+    detected_prompt = None
+    config_completed_path = None
+    collected_outputs = []
     try:
         if stop.is_set():
             raise Cancelled()
         emit({'type': 'progress', 'port': job['port'], 'status': 'Logging in'})
         session = SerialSession(job, credentials, stop, log)
         prompt = session.login(login_timeout)
+        detected_prompt = prompt
         paging = PAGING.get(job['platform'])
         if paging:
             if not session.command(paging, prompt, min(timeout, 30)):
@@ -245,11 +251,15 @@ def collect_port(job, credentials, run_dir, stop, emit, login_timeout=30, timeou
             writer = None
             completed = partial.with_name(partial.name.replace('.partial.txt', '.txt'))
             partial.replace(completed)
+            try:
+                collected_outputs.append(completed.read_text(encoding='utf-8', errors='replace')[:65536])
+            except OSError:
+                pass
             entry.update(status='ok' if ok else 'command_error', file=completed.name)
             if command in n.CONFIG_COMMANDS and ok:
                 # Copy the already filtered response, including echo/prompt as returned by the device.
-                import shutil
                 shutil.copyfile(completed, folder / 'configuration.txt')
+                config_completed_path = completed
             n.atomic_json(folder / 'result.json', result)
         result['status'] = 'ok' if all(c['status'] == 'ok' for c in result['commands']) else 'command_error'
     except Cancelled:
@@ -268,13 +278,70 @@ def collect_port(job, credentials, run_dir, stop, emit, login_timeout=30, timeou
         log.close()
         if result['commands'] and result['commands'][-1]['status'] == 'running':
             result['commands'][-1]['status'] = result['status']
+        hostname = detect_hostname(
+            prompt=detected_prompt,
+            outputs=collected_outputs,
+            fallback=Path(job['port']).name,
+            platform=job['platform'],
+        )
+        tstamp = file_timestamp()
+        result['detected_hostname'] = hostname
+        result['file_stamp'] = tstamp
         result['finished'] = n.stamp()
+
+        for entry in result['commands']:
+            fname = entry.get('file')
+            if fname:
+                src = folder / fname
+                if src.is_file():
+                    dst = unique_path(folder / f'{hostname}_{tstamp}_{fname}')
+                    try:
+                        src.rename(dst)
+                        entry['file'] = dst.name
+                    except OSError:
+                        pass
+
+        if config_completed_path is not None and (folder / 'configuration.txt').is_file():
+            named_cfg = unique_path(folder / f'{hostname}_{tstamp}_config.txt')
+            try:
+                shutil.copyfile(folder / 'configuration.txt', named_cfg)
+                result['config_file'] = named_cfg.name
+            except OSError:
+                result['config_file'] = 'configuration.txt'
+            configs_dir = run_dir / 'configs'
+            if configs_dir.is_dir():
+                flat_cfg = unique_path(configs_dir / f'{hostname}_{tstamp}.txt')
+                try:
+                    shutil.copyfile(folder / 'configuration.txt', flat_cfg)
+                    result['flat_config'] = f'configs/{flat_cfg.name}'
+                except OSError:
+                    pass
+
+        if (folder / 'session.log').is_file():
+            result['session_log'] = 'session.log'
+            if (run_dir / 'devices').is_dir():
+                named_log = unique_path(folder / f'{hostname}_{tstamp}_session.log')
+                try:
+                    shutil.copyfile(folder / 'session.log', named_log)
+                    result['session_log'] = named_log.name
+                except OSError:
+                    pass
+
+        devices_dir = run_dir / 'devices'
+        if devices_dir.is_dir():
+            target_dir = unique_dir(devices_dir / f'{hostname}_{n.slug(Path(job["port"]).name)}')
+            try:
+                shutil.move(str(folder), str(target_dir))
+                folder = target_dir
+                result['folder'] = f'devices/{folder.name}'
+            except OSError:
+                pass
         n.atomic_json(folder / 'result.json', result)
     return result
 
 
 def run_serial_batch(jobs, credentials, stop=None, on_event=None, runs_dir=None,
-                     login_timeout=30, timeout=1200, diagnostic_timeout=7200, reserved_ports=()):
+                     login_timeout=30, timeout=1200, diagnostic_timeout=7200, reserved_ports=(), run_name=None):
     jobs = validate_jobs(jobs, reserved_ports)
     if any(not 0 < value <= 86400 for value in (login_timeout, timeout, diagnostic_timeout)):
         raise ValueError('Timeouts must be greater than zero and at most 86400 seconds.')
@@ -286,11 +353,12 @@ def run_serial_batch(jobs, credentials, stop=None, on_event=None, runs_dir=None,
             raise ValueError('Serial login fields cannot contain line breaks or NUL characters.')
     stop = stop or threading.Event()
     emit = on_event or (lambda event: None)
-    root = Path(runs_dir or n.ROOT / 'logs' / 'serial-batches')
+    root = Path(runs_dir or n.ROOT / 'logs' / 'serial' / 'collections')
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
-    path = root / datetime.now().strftime('%Y%m%d-%H%M%S-%f')
-    path.mkdir(mode=0o700)
-    data = {'version': 1, 'transport': 'serial', 'started': n.stamp(), 'status': 'running', 'jobs': jobs, 'results': []}
+    presets = list(dict.fromkeys(j.get('preset', 'serial') for j in jobs))
+    label = run_name or (presets[0] if len(presets) == 1 else f'{len(jobs)}-ports')
+    path = make_run_dir(root, label)
+    data = {'version': 1, 'transport': 'serial', 'started': n.stamp(), 'status': 'running', 'run_name': label, 'jobs': jobs, 'results': []}
     n.atomic_json(path / 'summary.json', data)
     emit({'type': 'run', 'path': str(path)})
     pool = ThreadPoolExecutor(max_workers=len(jobs))
@@ -320,8 +388,8 @@ def run_serial_batch(jobs, credentials, stop=None, on_event=None, runs_dir=None,
         n.atomic_json(path / 'summary.json', data)
         with (path / 'summary.csv').open('w', newline='', encoding='utf-8') as stream:
             writer = csv.writer(stream)
-            writer.writerow(['port', 'status', 'error'])
-            writer.writerows([r['port'], r['status'], r.get('error', '')] for r in data['results'])
+            writer.writerow(['port', 'detected_hostname', 'status', 'error'])
+            writer.writerows([r['port'], r.get('detected_hostname', ''), r['status'], r.get('error', '')] for r in data['results'])
     return path, data
 
 

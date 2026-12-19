@@ -177,9 +177,10 @@ class SerialDiscoveryTests(unittest.TestCase):
                     self.assertFalse(dialog.busy)
                     self.assertEqual([e['status'].text() for e in dialog.entries], ['ok', 'ok', 'Skipped'])
                     self.assertEqual(devices[2].received, [])
-                    self.assertEqual(len(list(dialog.last_run.glob('*/configuration.txt'))), 2)
+                    self.assertEqual(len(list(dialog.last_run.rglob('configuration.txt'))), 2)
+                    self.assertEqual(len(list((dialog.last_run / 'configs').glob('*.txt'))), 2)
                     self.assertTrue((dialog.last_run / 'summary.json').exists())
-                    for log in dialog.last_run.glob('*/session.log'):
+                    for log in dialog.last_run.rglob('session.log'):
                         self.assertNotIn('secret', log.read_text())
                 finally:
                     dialog.close()

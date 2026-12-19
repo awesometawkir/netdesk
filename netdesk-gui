@@ -1,4 +1,112 @@
 #!/usr/bin/env bash
 set -euo pipefail
-project_dir=$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")
-exec "$project_dir/.netdesk-venv/bin/python" "$project_dir/netdesk_gui.py" "$@"
+
+SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+PYTHON_BIN="${SCRIPT_DIR}/.netdesk-venv/bin/python"
+HOST="${NETDESK_WEB_HOST:-127.0.0.1}"
+PORT="${NETDESK_WEB_PORT:-47840}"
+BASE_URL="http://${HOST}:${PORT}"
+HEALTH_URL="${BASE_URL}/api/health"
+TMP_DIR="/tmp/netdesk-web-$(id -u)"
+PROFILE_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/netdesk/browser-profile"
+mkdir -p "$TMP_DIR" "$PROFILE_DIR"
+
+BROWSER_TAB=0
+SERVER_ONLY=0
+LEGACY_QT=0
+TAB_PARAM=""
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --qt)
+      LEGACY_QT=1
+      shift
+      ;;
+    --browser)
+      BROWSER_TAB=1
+      shift
+      ;;
+    --server-only)
+      SERVER_ONLY=1
+      shift
+      ;;
+    --tab=*)
+      TAB_PARAM="${1#--tab=}"
+      shift
+      ;;
+    -h|--help)
+      cat <<'EOF'
+Usage:
+  netdesk-gui                Open NetDesk Web Studio as a standalone desktop window
+  netdesk-gui --browser      Open NetDesk Web Studio in your default browser tab
+  netdesk-gui --server-only  Start the backend server in background
+  netdesk-gui --tab=consoles Open focused on a specific workspace (ssh|serial|consoles|history|tools)
+  netdesk-gui --qt           Launch the legacy PySide6 desktop UI
+EOF
+      exit 0
+      ;;
+    *)
+      shift
+      ;;
+  esac
+done
+
+if [[ "$LEGACY_QT" -eq 1 ]]; then
+  exec "$PYTHON_BIN" "${SCRIPT_DIR}/netdesk_gui.py"
+fi
+
+check_health() {
+  "$PYTHON_BIN" -c "import urllib.request; urllib.request.urlopen('${HEALTH_URL}', timeout=0.6)" >/dev/null 2>&1
+}
+
+if ! check_health; then
+  if command -v systemd-run >/dev/null 2>&1 && systemctl --user is-system-running >/dev/null 2>&1; then
+    systemd-run --user --quiet --unit="netdesk-web-server" --collect \
+      "$PYTHON_BIN" "${SCRIPT_DIR}/netdesk_web.py" >/dev/null 2>&1 || \
+      setsid -f "$PYTHON_BIN" "${SCRIPT_DIR}/netdesk_web.py" >"${TMP_DIR}/server.log" 2>&1 < /dev/null
+  elif command -v setsid >/dev/null 2>&1; then
+    setsid -f "$PYTHON_BIN" "${SCRIPT_DIR}/netdesk_web.py" >"${TMP_DIR}/server.log" 2>&1 < /dev/null
+  else
+    nohup "$PYTHON_BIN" "${SCRIPT_DIR}/netdesk_web.py" >"${TMP_DIR}/server.log" 2>&1 < /dev/null &
+  fi
+  for _ in $(seq 1 50); do
+    if check_health; then
+      break
+    fi
+    sleep 0.1
+  done
+fi
+
+if [[ "$SERVER_ONLY" -eq 1 ]]; then
+  echo "NetDesk Web Studio server running at ${BASE_URL}"
+  exit 0
+fi
+
+# Reuse an existing standalone window if already open
+if [[ "$BROWSER_TAB" -eq 0 ]] && command -v wmctrl >/dev/null 2>&1 && [[ -n "${DISPLAY:-}" ]]; then
+  if wmctrl -lx 2>/dev/null | grep -qi "netdesk-studio"; then
+    wmctrl -x -a "netdesk-studio" >/dev/null 2>&1 || true
+    exit 0
+  fi
+fi
+
+LAUNCH_URL="${BASE_URL}/?t=$(date +%s)"
+if [[ -n "$TAB_PARAM" ]]; then
+  LAUNCH_URL="${LAUNCH_URL}&tab=${TAB_PARAM}"
+fi
+
+if [[ "$BROWSER_TAB" -eq 0 ]]; then
+  for browser in google-chrome brave-browser chromium chromium-browser microsoft-edge; do
+    if command -v "$browser" >/dev/null 2>&1; then
+      nohup "$browser" \
+        --user-data-dir="$PROFILE_DIR" \
+        --class=netdesk-studio \
+        --window-size=1440,920 \
+        --app="$LAUNCH_URL" \
+        --new-window >/dev/null 2>&1 < /dev/null &
+      exit 0
+    fi
+  done
+fi
+
+exec xdg-open "$LAUNCH_URL" >/dev/null 2>&1

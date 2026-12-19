@@ -15,6 +15,7 @@ import tty
 from pathlib import Path
 
 import serial
+from netdesk_naming import file_timestamp, rename_log_with_hostname
 from netdesk_serial_ownership import PortLease
 
 PREFIX = 0x1d  # Ctrl+]
@@ -32,6 +33,7 @@ class Console:
         self.log_dir = Path(log_dir) if log_dir else None
         self.logging = self.log_dir is not None
         self.log = None
+        self.log_path = None
         self.connection = None
         self.lease = PortLease(port)
         self.state = None
@@ -57,10 +59,11 @@ class Console:
         if not self.logging or self.log:
             return
         try:
-            self.log_dir.mkdir(parents=True, exist_ok=True)
-            stamp = time.strftime('%Y%m%d-%H%M%S')
-            path = self.log_dir / f'{stamp}-{Path(self.port).name}.log'
+            day_dir = self.log_dir / time.strftime('%Y-%m-%d')
+            day_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+            path = day_dir / f'{file_timestamp()}_{Path(self.port).name}.log'
             self.log = path.open('ab')
+            self.log_path = path
             self.say(f'Logging device output to {path}')
         except OSError as error:
             self.logging = False
@@ -70,6 +73,11 @@ class Console:
         if self.log:
             self.log.close()
             self.log = None
+        if self.log_path and self.log_path.is_file():
+            renamed = rename_log_with_hostname(self.log_path)
+            if renamed != self.log_path:
+                self.say(f'Log renamed with device name: {renamed.name}')
+            self.log_path = renamed
 
     # Menu ---------------------------------------------------------------
     def command(self, key):
@@ -195,7 +203,8 @@ if __name__ == '__main__':
     parser.add_argument('--baud', type=int, default=9600)
     parser.add_argument('--label', default='')
     parser.add_argument('--log-dir')
+    parser.add_argument('--no-log', action='store_true')
     args = parser.parse_args()
     if not args.port.startswith('/dev/') or not 300 <= args.baud <= 4000000:
         parser.error('Expected a /dev serial port and valid baud rate.')
-    raise SystemExit(Console(args.port, args.baud, args.label, args.log_dir).run())
+    raise SystemExit(Console(args.port, args.baud, args.label, None if args.no_log else args.log_dir).run())
