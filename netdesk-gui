@@ -100,6 +100,8 @@ if [[ "$BROWSER_TAB" -eq 0 ]]; then
     if command -v "$browser" >/dev/null 2>&1; then
       nohup "$browser" \
         --user-data-dir="$PROFILE_DIR" \
+        --no-first-run \
+        --no-default-browser-check \
         --class=netdesk-studio \
         --window-size=1440,920 \
         --app="$LAUNCH_URL" \

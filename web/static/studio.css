@@ -759,7 +759,6 @@ select option { background: var(--studio-surface); color: var(--studio-text-stro
   overflow-y: scroll !important;
   scrollbar-width: auto;
   scrollbar-color: rgba(148, 163, 184, 0.58) rgba(148, 163, 184, 0.08);
-  z-index: 4;
 }
 .term-pane .xterm-viewport::-webkit-scrollbar { width: 14px; }
 .term-pane .xterm-viewport::-webkit-scrollbar-track {
