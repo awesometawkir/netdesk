@@ -2049,7 +2049,8 @@
         <span class="ssh-group-title">${isOpen ? '▾' : '▸'} ${esc(grp)} <span class="ssh-group-count">(${members.length})</span></span>
         <span class="ssh-group-actions">
           <button type="button" class="mini-pill" data-gbtn="add">+ IPs</button>
-          <button type="button" class="mini-pill active" data-gbtn="load">Load</button>
+          <button type="button" class="mini-pill active" data-gbtn="sshall" title="Open one SSH tab per device in this group">SSH All</button>
+          <button type="button" class="mini-pill active" data-gbtn="load" title="Load group into SSH Collections for log collection">Load</button>
         </span>
       `;
       const body = document.createElement('div');
@@ -2063,6 +2064,19 @@
             $('bmEditId').value = ''; $('bmForm').reset(); $('bmPortInput').value = '22';
             $('bmCategoryInput').value = grp; setBmFormMode('shared'); $('bmClearPwWrap').classList.add('hidden');
             $('bmForm').classList.remove('hidden'); $('bmTargetsInput').focus();
+          } else if (gb.dataset.gbtn === 'sshall') {
+            if (!members.length) { toast(`Group "${grp}" is empty.`); return; }
+            (async () => {
+              $('packsDrawer').classList.add('hidden');
+              toast(`Opening ${members.length} SSH tab(s) for "${grp}"...`);
+              for (const bm of members) {
+                try {
+                  const r = await api(`/api/bookmarks/${encodeURIComponent(bm.id)}/connect`, { method: 'POST', body: { log: false } });
+                  if (r.console) adoptConsole(r.console, true);
+                } catch {}
+              }
+              switchWorkspace('consoles');
+            })();
           } else loadBookmarksIntoSsh(null, grp, 'All');
           return;
         }
@@ -2084,7 +2098,7 @@
             </div>
             <div class="bm-meta">${esc(b.username ? `${b.username}@` : '')}${esc(b.host)}${Number(b.port) !== 22 ? `:${b.port}` : ''}${b.notes ? ` · ${esc(b.notes)}` : ''}</div>
             <div class="pack-actions">
-              <button class="mini-pill active" data-bm-conn="${esc(b.id)}">Connect</button>
+              <button class="mini-pill active" data-bm-conn="${esc(b.id)}">SSH</button>
               <button class="mini-pill active" data-bm-col="${esc(b.id)}">+ Collect</button>
               <button class="mini-pill" data-bm-edit="${esc(b.id)}">Edit</button>
               <button class="mini-pill danger-pill" data-bm-del="${esc(b.id)}">Del</button>

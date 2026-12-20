@@ -98,7 +98,13 @@ class SshConsoleSession:
         else:
             host, user, port = _validate_ssh_target(host, user, port)
             self.host, self.user, self.port = host, user, port
-            argv = ['ssh']
+            argv = [
+                'ssh',
+                '-o', 'ConnectTimeout=10',
+                '-o', 'ServerAliveInterval=15',
+                '-o', 'ServerAliveCountMax=3',
+                '-o', f'NumberOfPasswordPrompts={1 if auto_password else 2}',
+            ]
             if port != 22:
                 argv += ['-p', str(port)]
             if user:
@@ -336,11 +342,13 @@ class SshConsoleSession:
             self._handle_eof()
         if self.proc.poll() is None:
             try:
-                os.killpg(os.getpgid(self.proc.pid), signal.SIGHUP)
+                pgid = os.getpgid(self.proc.pid)
+                os.killpg(pgid, signal.SIGTERM)
+                os.killpg(pgid, signal.SIGHUP)
             except (OSError, ProcessLookupError):
                 pass
             try:
-                self.proc.wait(timeout=0.5)
+                self.proc.wait(timeout=0.25)
             except subprocess.TimeoutExpired:
                 try:
                     os.killpg(os.getpgid(self.proc.pid), signal.SIGKILL)
