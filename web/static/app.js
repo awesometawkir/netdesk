@@ -101,6 +101,8 @@
     // Consoles workspace (xterm.js)
     tabs: [], // [{id, title, customTitle, color, root, activeSessionId, zoomed}]
     activeTabId: null,
+    detachedCids: new Map(),
+    dragTabId: null,
     panes: new Map(), // cid -> {cid, term, fit, search, ws, el, bodyEl, headEl, resizeObs, locked, disposed}
     tabStages: new Map(), // tabId -> {el, sig} (non-destructive mount)
     consolesMeta: new Map(),
@@ -1356,6 +1358,44 @@
     });
   }
 
+  function moveConsoleTab(tabId, delta) {
+    const idx = state.tabs.findIndex((t) => t.id === tabId);
+    if (idx === -1) return;
+    const target = idx + delta;
+    if (target < 0 || target >= state.tabs.length) return;
+    const [item] = state.tabs.splice(idx, 1);
+    state.tabs.splice(target, 0, item);
+    saveConsoleLayout();
+    renderConsoleTabs();
+  }
+
+  function detachConsoleTabToNewWindow(tab) {
+    if (!tab) return;
+    const tk = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+    const leaves = collectLeaves(tab.root);
+    try { localStorage.setItem(`netdesk_detach_${tk}`, JSON.stringify({ tab, ts: Date.now() })); } catch {}
+    const w = window.open(`/?tab=consoles&detach=${encodeURIComponent(tk)}`, `netdesk_win_${tk}`, 'width=1360,height=860');
+    if (!w) {
+      try { localStorage.removeItem(`netdesk_detach_${tk}`); } catch {}
+      toast('Popup blocked — allow popups for 127.0.0.1 to move tabs to a new window.');
+      return;
+    }
+    const exp = Date.now() + 25000;
+    leaves.forEach((cid) => state.detachedCids.set(cid, exp));
+    const idx = state.tabs.findIndex((t) => t.id === tab.id);
+    if (idx !== -1) state.tabs.splice(idx, 1);
+    const stage = state.tabStages.get(tab.id);
+    if (stage) { stage.el.remove(); state.tabStages.delete(tab.id); }
+    leaves.forEach((cid) => {
+      const p = state.panes.get(cid);
+      if (p) { p.disposed = true; try { p.resizeObs.disconnect(); } catch {} try { if (p.ws) p.ws.close(); } catch {} try { p.term.dispose(); } catch {} state.panes.delete(cid); }
+    });
+    if (state.activeTabId === tab.id) state.activeTabId = state.tabs[Math.max(0, idx - 1)] ? state.tabs[Math.max(0, idx - 1)].id : null;
+    saveConsoleLayout();
+    renderConsoleWorkspace();
+    toast('Moved console tab to a new window.');
+  }
+
   function renderConsoleTabs() {
     const strip = $('consoleTabs');
     $('tabCountBadge').textContent = state.tabs.length;
@@ -1364,7 +1404,7 @@
       const title = t.customTitle || meta.detected_hostname || meta.title || t.title;
       const borderStyle = t.color ? `box-shadow:inset 0 -2px 0 ${esc(t.color)}` : '';
       return `
-        <div class="studio-tab ${t.id === state.activeTabId ? 'active' : ''}" data-tid="${esc(t.id)}" style="${borderStyle}" title="${esc(title)}">
+        <div class="studio-tab ${t.id === state.activeTabId ? 'active' : ''}" draggable="true" data-tid="${esc(t.id)}" style="${borderStyle}" title="${esc(title)}">
           <span class="tab-dot ${esc(meta.kind || 'ssh')}"></span>
           <span class="tab-title">${esc(title)}</span>
           <button class="tab-close" data-close-tid="${esc(t.id)}" title="Close tab">×</button>
@@ -1372,19 +1412,56 @@
       `;
     }).join('');
     strip.querySelectorAll('.studio-tab').forEach((el) => {
+      const tid = el.dataset.tid;
       el.onclick = (e) => {
         if (e.target.dataset.closeTid) return;
-        state.activeTabId = el.dataset.tid;
+        state.activeTabId = tid;
         switchWorkspace('consoles');
         renderConsoleWorkspace();
         saveConsoleLayout();
       };
+      el.ondragstart = (e) => {
+        state.dragTabId = tid;
+        el.classList.add('dragging');
+        if (e.dataTransfer) { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', tid); }
+      };
+      el.ondragover = (e) => {
+        if (!state.dragTabId || state.dragTabId === tid) return;
+        e.preventDefault();
+        const before = (e.clientX - el.getBoundingClientRect().left) < el.getBoundingClientRect().width / 2;
+        el.classList.toggle('drag-over-left', before);
+        el.classList.toggle('drag-over-right', !before);
+      };
+      el.ondragleave = () => el.classList.remove('drag-over-left', 'drag-over-right');
+      el.ondrop = (e) => {
+        e.preventDefault();
+        const before = el.classList.contains('drag-over-left');
+        el.classList.remove('drag-over-left', 'drag-over-right');
+        const fromId = state.dragTabId;
+        state.dragTabId = null;
+        if (!fromId || fromId === tid) return;
+        const fromIdx = state.tabs.findIndex((t) => t.id === fromId);
+        if (fromIdx === -1) return;
+        const [moved] = state.tabs.splice(fromIdx, 1);
+        let toIdx = state.tabs.findIndex((t) => t.id === tid);
+        if (!before) toIdx += 1;
+        state.tabs.splice(Math.max(0, toIdx), 0, moved);
+        saveConsoleLayout();
+        renderConsoleTabs();
+      };
+      el.ondragend = (e) => {
+        el.classList.remove('dragging', 'drag-over-left', 'drag-over-right');
+        const outside = e.clientY > 92 && (!e.dataTransfer || e.dataTransfer.dropEffect === 'none');
+        const dragged = state.dragTabId;
+        state.dragTabId = null;
+        if (outside && dragged === tid) detachConsoleTabToNewWindow(findTab(tid));
+      };
       el.oncontextmenu = (e) => {
         e.preventDefault();
-        state.ctxTabId = el.dataset.tid;
+        state.ctxTabId = tid;
         const m = $('tabContextMenu');
         m.style.left = `${Math.min(e.clientX, window.innerWidth - 220)}px`;
-        m.style.top = `${Math.min(e.clientY, window.innerHeight - 200)}px`;
+        m.style.top = `${Math.min(e.clientY, window.innerHeight - 220)}px`;
         m.classList.remove('hidden');
       };
     });
@@ -1554,6 +1631,8 @@
 
   async function pollConsolesMeta() {
     try {
+      const now = Date.now();
+      state.detachedCids.forEach((exp, cid) => { if (now > exp) state.detachedCids.delete(cid); });
       const res = await api('/api/consoles');
       const list = res.consoles || [];
       const known = new Set();
@@ -1564,7 +1643,7 @@
         const p = state.panes.get(m.id);
         if (p) updatePaneHeader(p);
         // Auto-adopt new hotplug tabs opened by netdesk-serial-hotplug!
-        if (!known.has(m.id) && m.attached_clients === 0 && m.alive) {
+        if (!known.has(m.id) && !state.detachedCids.has(m.id) && m.attached_clients === 0 && m.alive) {
           adoptConsole(m, true);
           newlyAdopted = true;
           toast(`Opened new ${m.kind} tab: ${m.title}`);
@@ -2297,6 +2376,7 @@
       { label: 'Workspace: History & Diff', tag: 'Alt+4', run: () => switchWorkspace('history') },
       { label: 'Workspace: Tools & Doctor', tag: 'Alt+5', run: () => switchWorkspace('tools') },
       { label: 'New Local Shell Tab', tag: 'Shell', run: () => openSshConsole({ local_shell: true }) },
+      { label: 'Move Active Tab to New Window', tag: 'Tab', run: () => detachConsoleTabToNewWindow(getActiveTab()) },
       { label: 'Open Appearance & Settings', tag: 'Ctrl+,', run: () => $('settingsDrawer').classList.remove('hidden') },
       { label: 'Open Command Packs & Profiles', tag: 'Ctrl+Shift+S', run: () => { renderPacksDrawer(); $('packsDrawer').classList.remove('hidden'); } },
       { label: 'Toggle Zen Mode', tag: 'Alt+f', run: toggleZen },
@@ -2798,6 +2878,9 @@
       b.onclick = () => {
         const tab = findTab(state.ctxTabId); closeAllDropdowns(); if (!tab) return;
         if (b.dataset.action === 'rename') { const v = prompt('Tab name:', tab.customTitle || tab.title); if (v !== null) { tab.customTitle = v.trim(); saveConsoleLayout(); renderConsoleTabs(); } }
+        else if (b.dataset.action === 'pop-out') detachConsoleTabToNewWindow(tab);
+        else if (b.dataset.action === 'move-left') moveConsoleTab(tab.id, -1);
+        else if (b.dataset.action === 'move-right') moveConsoleTab(tab.id, 1);
         else if (b.dataset.action === 'close-tab') closeTab(tab.id);
       };
     });
@@ -3029,8 +3112,29 @@
       renderSerialPresetCards();
       renderSshTable();
 
-      // Re-attach live consoles from backend
-      (data.consoles || []).forEach((m) => adoptConsole(m, false));
+      // Re-attach live consoles from backend (or single detached tab!)
+      const detachTk = new URLSearchParams(location.search).get('detach');
+      let detachedHandled = false;
+      if (detachTk) {
+        const raw = localStorage.getItem(`netdesk_detach_${detachTk}`);
+        localStorage.removeItem(`netdesk_detach_${detachTk}`);
+        history.replaceState({}, '', '/?tab=consoles');
+        if (raw) {
+          try {
+            const dTab = JSON.parse(raw).tab;
+            const liveMap = new Map((data.consoles || []).map((m) => [m.id, m]));
+            if (dTab && collectLeaves(dTab.root).every((cid) => liveMap.has(cid))) {
+              collectLeaves(dTab.root).forEach((cid) => state.consolesMeta.set(cid, liveMap.get(cid)));
+              state.tabs = [dTab];
+              state.activeTabId = dTab.id;
+              detachedHandled = true;
+            }
+          } catch {}
+        }
+      }
+      if (!detachedHandled) {
+        (data.consoles || []).forEach((m) => adoptConsole(m, false));
+      }
       renderConsoleWorkspace();
 
       // Re-attach latest active run if page was reloaded mid-run

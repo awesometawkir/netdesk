@@ -62,3 +62,7 @@ curl -s http://127.0.0.1:47840/api/health
 - [ ] Test quick preset chips (`Health`, `Optical`, `OSPF`, `BGP`, etc.) on both SSH and Serial builders.
 - [ ] Confirm switching between multiple `Live Consoles` tabs preserves scrollback position without jumping to top.
 - [ ] Test live Kali-style suggestion bar with `Alt+→` / `Ctrl+Space` and `Suggest: ON/OFF` toggle.
+
+## Update (2026-12-20)
+- **Real Always-Visible Scrollbar**: Styled a crisp 14px native draggable scrollbar on `.xterm-viewport` in `Live Consoles`.
+- **Movable & Pop-Out Browser Tabs**: Added drag-and-drop tab reordering on `Live Consoles` tabs (with left/right accent indicator), drag-below-bar pop-out, right-click **`Move Tab to New Window`** / **`Move Tab Left`** / **`Move Tab Right`**, Command Palette action, and zero-loss `?tab=consoles&detach=<tk>` handoff.

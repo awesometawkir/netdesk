@@ -753,3 +753,31 @@ select option { background: var(--studio-surface); color: var(--studio-text-stro
 }
 .qp-chip:hover { border-color: var(--studio-accent); background: var(--studio-accent-soft); color: var(--studio-text-strong); }
 .qp-chip.active { border-color: var(--studio-accent); background: var(--studio-accent); color: #0b0e15; font-weight: 600; }
+
+/* Real Always-Visible Draggable Scrollbar for NetDesk Console Panes */
+.term-pane .xterm-viewport {
+  overflow-y: scroll !important;
+  scrollbar-width: auto;
+  scrollbar-color: rgba(148, 163, 184, 0.58) rgba(148, 163, 184, 0.08);
+  z-index: 4;
+}
+.term-pane .xterm-viewport::-webkit-scrollbar { width: 14px; }
+.term-pane .xterm-viewport::-webkit-scrollbar-track {
+  background: rgba(148, 163, 184, 0.10);
+  border-left: 1px solid var(--studio-border-strong);
+}
+.term-pane .xterm-viewport::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.62);
+  border: 2px solid transparent;
+  background-clip: content-box;
+  border-radius: 99px;
+  min-height: 44px;
+}
+.term-pane .xterm-viewport::-webkit-scrollbar-thumb:hover { background: var(--studio-accent); border: 2px solid transparent; background-clip: content-box; }
+body.studio-light .term-pane .xterm-viewport { scrollbar-color: rgba(51, 65, 85, 0.48) rgba(51, 65, 85, 0.08); }
+body.studio-light .term-pane .xterm-viewport::-webkit-scrollbar-thumb { background: rgba(51, 65, 85, 0.48); border: 2px solid transparent; background-clip: content-box; }
+
+/* Drag-and-drop console tab reorder indicators */
+.studio-tab.dragging { opacity: 0.45; }
+.studio-tab.drag-over-left { box-shadow: inset 3px 0 0 var(--studio-accent); }
+.studio-tab.drag-over-right { box-shadow: inset -3px 0 0 var(--studio-accent); }
