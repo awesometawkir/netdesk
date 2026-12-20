@@ -25,3 +25,20 @@ AGENTS.md
 build/
 dist/
 .netdesk-gui.lock
+
+# Secrets, encrypted vaults & local user data (never push to GitHub)
+.vault.key
+bookmarks.json
+groups.json
+command-packs.json
+preset-additions.json
+dictionary.json
+serial-hotplug.json
+serial-hotplug.json.bak
+db.json
+db-config.json
+*.token
+*.pid
+browser-profile*/
+*credentials*.json
+*secret*

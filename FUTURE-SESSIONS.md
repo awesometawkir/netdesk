@@ -70,3 +70,7 @@ curl -s http://127.0.0.1:47840/api/health
 ## Update (2026-12-20, Scale & Visual SSH Groups)
 - **Native 1.4× Readable Font & Logo Scale**: Upgraded top bar (`52px`), logo (`28px`), tabs (`34px`), icon buttons (`34px`), status bar (`30px`), drawer (`440px`), default `uiFontSize: 15.5`, and default `termFontSize: 18`.
 - **Visual Folder-Style SSH Groups**: Expandable group folders, `+ Group`, `+ Add IPs` (3-mode: `Single` | `IP Set` | `Bulk Pass`), folder `Load` button, and right-click context menus to Load, Connect All, Add IP Set, Rename, Delete, or Move any device to another group.
+
+## Update (2026-12-20, Manual Command Groups Across All Device Categories)
+- **Manual Command Groups (`+ Group`)**: Added inline group creation right in both **SSH** and **Serial** Command Builders — create empty or populated custom groups scoped to the **current device category** or **All Device Categories** (`platform="all"`). Groups persist locally (`~/.config/netdesk/command-packs.json`, optional PostgreSQL sync).
+- **`Save to group:` Picker & Preset Extensions**: Added target group dropdown next to the command input in both builders showing Custom Groups, all Built-in Preset Groups for the active platform (across all 15 categories), and `＋ Create New Group…`. Adding from input/Catalog or clicking `+Grp` on any queued row saves directly into the chosen group (built-in preset extensions persist in `~/.config/netdesk/preset-additions.json`).
