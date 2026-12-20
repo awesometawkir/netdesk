@@ -753,6 +753,93 @@ select option { background: var(--studio-surface); color: var(--studio-text-stro
 }
 .qp-chip:hover { border-color: var(--studio-accent); background: var(--studio-accent-soft); color: var(--studio-text-strong); }
 .qp-chip.active { border-color: var(--studio-accent); background: var(--studio-accent); color: #0b0e15; font-weight: 600; }
+.qp-chip.qp-custom {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border-color: var(--studio-accent);
+  background: var(--studio-accent-soft);
+  color: var(--studio-text-strong);
+  padding-right: 5px;
+}
+.qp-chip.qp-custom.active { background: var(--studio-accent); color: #0b0e15; }
+.qp-chip.qp-custom .qp-del {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  border-radius: 99px;
+  font-size: 11px;
+  line-height: 1;
+  opacity: 0.72;
+  cursor: pointer;
+}
+.qp-chip.qp-custom .qp-del:hover { opacity: 1; background: rgba(239, 68, 68, 0.25); color: #fff; }
+.qp-chip.qp-add {
+  border-style: dashed;
+  border-color: var(--studio-accent);
+  color: var(--studio-accent);
+  background: transparent;
+  font-weight: 600;
+}
+.qp-chip.qp-add:hover { background: var(--studio-accent-soft); color: var(--studio-text-strong); }
+.new-group-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  background: var(--studio-surface-2);
+  border-bottom: 1px solid var(--studio-border-strong);
+}
+.new-group-bar input[type="text"] {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--studio-border-strong);
+  background: var(--studio-surface);
+  color: var(--studio-text-strong);
+  font-size: 12px;
+}
+.new-group-controls {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.new-group-controls select {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--studio-border-strong);
+  background: var(--studio-surface);
+  color: var(--studio-text);
+  font-size: 11.5px;
+}
+.cmd-group-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+.cmd-group-lbl {
+  font-size: 11.5px;
+  color: var(--studio-muted);
+  white-space: nowrap;
+}
+.cmd-group-sel {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  padding: 4px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--studio-border-strong);
+  background: var(--studio-surface-2);
+  color: var(--studio-text);
+}
+.cmd-act.togrp { font-size: 10px; width: auto; padding: 0 5px; color: var(--studio-accent); }
+.cmd-act.togrp:hover { background: var(--studio-accent-soft); color: var(--studio-text-strong); }
 
 /* Real Always-Visible Draggable Scrollbar for NetDesk Console Panes */
 .term-pane .xterm-viewport {

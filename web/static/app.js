@@ -56,7 +56,10 @@
     serialPresets: {},
     catalog: {},
     packs: [],
+    presetAdditions: {},
     dictionary: [],
+    sshPrevGroupVal: '',
+    serPrevGroupVal: '',
     storage: null,
     vault: [],
     sshConfig: [],
@@ -340,9 +343,9 @@
     const vendor = state.presets[platform] || {};
     const prev = sel.value;
     let html = Object.keys(vendor).map((k) => `<option value="${esc(k)}">${esc(k)} — ${esc(state.scenarios[k] || k)}</option>`).join('');
-    const packs = state.packs.filter((p) => p.platform === platform || p.scope === 'both');
+    const packs = state.packs.filter((p) => (p.platform === platform || p.platform === 'all') && (p.scope === 'both' || p.scope === 'ssh' || !p.scope));
     if (packs.length) {
-      html += `<optgroup label="Saved Command Packs">` + packs.map((p) => `<option value="pack:${esc(p.id)}">${esc(p.name)} (${p.commands.length})</option>`).join('') + `</optgroup>`;
+      html += `<optgroup label="Saved Command Packs &amp; Groups">` + packs.map((p) => `<option value="pack:${esc(p.id)}">${esc(p.name)} (${p.commands.length})${p.platform === 'all' ? ' · All' : ''}</option>`).join('') + `</optgroup>`;
     }
     if (includeCustom) html += `<option value="custom">custom — Command Builder</option>`;
     sel.innerHTML = html;
@@ -358,7 +361,17 @@
     if (presetVal === 'custom') {
       return getBuilderCommands();
     }
-    return [...((state.serialPresets[platform] || {})[presetVal] || (state.presets[platform] || {})[presetVal] || [])];
+    const base = [...((state.serialPresets[platform] || {})[presetVal] || (state.presets[platform] || {})[presetVal] || [])];
+    const platAdd = (state.presetAdditions[platform] || {})[presetVal] || [];
+    const allAdd = (state.presetAdditions.all || {})[presetVal] || [];
+    const seen = new Set(base);
+    [...platAdd, ...allAdd].forEach((c) => {
+      if (c && !seen.has(c)) {
+        seen.add(c);
+        base.push(c);
+      }
+    });
+    return base;
   }
 
   // ---- Command Collection Builder ----
@@ -385,6 +398,7 @@
       <div class="cmd-row ${item.enabled ? '' : 'disabled'}" data-idx="${idx}">
         <input type="checkbox" ${item.enabled ? 'checked' : ''} data-act="toggle" title="Include/exclude command" />
         <span class="cmd-row-text" title="${esc(item.text)}">${esc(item.text)}</span>
+        <button class="cmd-act togrp" data-act="togrp" title="Save command to selected group">+Grp</button>
         <button class="cmd-act" data-act="up" title="Move up">↑</button>
         <button class="cmd-act" data-act="down" title="Move down">↓</button>
         <button class="cmd-act del" data-act="del" title="Remove">×</button>
@@ -393,6 +407,7 @@
     list.querySelectorAll('.cmd-row').forEach((row) => {
       const idx = Number(row.dataset.idx);
       row.querySelector('[data-act="toggle"]').onchange = (e) => { state.cmdQueue[idx].enabled = e.target.checked; syncRawFromQueue(); renderCmdQueue(); };
+      row.querySelector('[data-act="togrp"]').onclick = () => saveCommandToSelectedGroup(state.cmdQueue[idx].text, false);
       row.querySelector('[data-act="up"]').onclick = () => { if (idx > 0) { [state.cmdQueue[idx - 1], state.cmdQueue[idx]] = [state.cmdQueue[idx], state.cmdQueue[idx - 1]]; syncRawFromQueue(); renderCmdQueue(); } };
       row.querySelector('[data-act="down"]').onclick = () => { if (idx < state.cmdQueue.length - 1) { [state.cmdQueue[idx + 1], state.cmdQueue[idx]] = [state.cmdQueue[idx], state.cmdQueue[idx + 1]]; syncRawFromQueue(); renderCmdQueue(); } };
       row.querySelector('[data-act="del"]').onclick = () => { state.cmdQueue.splice(idx, 1); syncRawFromQueue(); renderCmdQueue(); };
@@ -403,7 +418,7 @@
     $('cmdRawText').value = state.cmdQueue.filter((c) => c.enabled).map((c) => c.text).join('\n');
   }
 
-  function addCommandToQueue(cmdText) {
+  function addCommandToQueue(cmdText, opts = {}) {
     const clean = (cmdText || $('cmdAddInput').value).trim();
     if (!clean) return;
     if (!state.cmdQueue.some((c) => c.text === clean)) {
@@ -413,6 +428,10 @@
     }
     $('cmdAddInput').value = '';
     $('cmdSuggestMenu').classList.add('hidden');
+    if (!opts.skipGroup) {
+      const tgt = $('cmdTargetGroup') ? $('cmdTargetGroup').value : '';
+      if (tgt && tgt !== '__new__') saveCommandToSelectedGroup(clean, false);
+    }
   }
 
   let suggestTimer = null;
@@ -572,6 +591,9 @@
         if (job) {
           $('cmdBuilderTarget').textContent = `Selected: ${job.device.ip} (${state.sshSelected.size})`;
           $('cmdBuilderPlatform').value = job.device.device_type;
+          populateSshPresetSelect($('cmdBuilderPreset'), job.device.device_type, false);
+          renderQuickPresetChips();
+          populateTargetGroupSelect(false);
           setBuilderCommands(job.commands);
         }
         renderSshTable();
@@ -768,8 +790,8 @@
   function populateSerialPresetSelect(sel, platform, includeCustom = true) {
     const pre = Object.entries(state.serialScenarios).map(([k, label]) => `<option value="${esc(k)}">★ ${esc(label)}</option>`).join('');
     const std = Object.keys(state.presets[platform] || {}).map((k) => `<option value="${esc(k)}">${esc(k)} — ${esc(state.scenarios[k] || k)}</option>`).join('');
-    const packs = state.packs.filter((p) => p.platform === platform || p.scope === 'both');
-    const pHtml = packs.length ? `<optgroup label="Saved Command Packs">` + packs.map((p) => `<option value="pack:${esc(p.id)}">${esc(p.name)} (${p.commands.length})</option>`).join('') + `</optgroup>` : '';
+    const packs = state.packs.filter((p) => (p.platform === platform || p.platform === 'all') && (p.scope === 'both' || p.scope === 'serial' || !p.scope));
+    const pHtml = packs.length ? `<optgroup label="Saved Command Packs &amp; Groups">` + packs.map((p) => `<option value="pack:${esc(p.id)}">${esc(p.name)} (${p.commands.length})${p.platform === 'all' ? ' · All' : ''}</option>`).join('') + `</optgroup>` : '';
     const customHtml = includeCustom ? `<option value="custom">custom — Serial Builder</option>` : '';
     const prev = sel.value;
     sel.innerHTML = `<optgroup label="Serial Pre-Built Menu">${pre}</optgroup><optgroup label="Standard Presets">${std}</optgroup>${pHtml}${customHtml}`;
@@ -779,8 +801,8 @@
   function serialPresetOptionsHtml(platform, current) {
     const pre = Object.entries(state.serialScenarios).map(([k, label]) => `<option value="${esc(k)}" ${current === k ? 'selected' : ''}>★ ${esc(label)}</option>`).join('');
     const std = Object.keys(state.presets[platform] || {}).map((k) => `<option value="${esc(k)}" ${current === k ? 'selected' : ''}>${esc(k)} — ${esc(state.scenarios[k] || k)}</option>`).join('');
-    const packs = state.packs.filter((p) => p.platform === platform || p.scope === 'both');
-    const pHtml = packs.length ? `<optgroup label="Saved Command Packs">` + packs.map((p) => `<option value="pack:${esc(p.id)}" ${current === 'pack:' + p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('') + `</optgroup>` : '';
+    const packs = state.packs.filter((p) => (p.platform === platform || p.platform === 'all') && (p.scope === 'both' || p.scope === 'serial' || !p.scope));
+    const pHtml = packs.length ? `<optgroup label="Saved Command Packs &amp; Groups">` + packs.map((p) => `<option value="pack:${esc(p.id)}" ${current === 'pack:' + p.id ? 'selected' : ''}>${esc(p.name)}${p.platform === 'all' ? ' · All' : ''}</option>`).join('') + `</optgroup>` : '';
     return `<optgroup label="Serial Pre-Built Menu">${pre}</optgroup><optgroup label="Standard Presets">${std}</optgroup>${pHtml}<option value="custom" ${current === 'custom' ? 'selected' : ''}>custom — Builder Queue</option>`;
   }
 
@@ -812,6 +834,7 @@
       <div class="cmd-row ${item.enabled ? '' : 'disabled'}" data-idx="${idx}">
         <input type="checkbox" ${item.enabled ? 'checked' : ''} data-act="toggle" />
         <span class="cmd-row-text" title="${esc(item.text)}">${esc(item.text)}</span>
+        <button class="cmd-act togrp" data-act="togrp" title="Save command to selected group">+Grp</button>
         <button class="cmd-act" data-act="up">↑</button>
         <button class="cmd-act" data-act="down">↓</button>
         <button class="cmd-act del" data-act="del">×</button>
@@ -820,13 +843,14 @@
     list.querySelectorAll('.cmd-row').forEach((row) => {
       const idx = Number(row.dataset.idx);
       row.querySelector('[data-act="toggle"]').onchange = (e) => { state.serQueue[idx].enabled = e.target.checked; syncSerRawFromQueue(); renderSerialQueue(); };
+      row.querySelector('[data-act="togrp"]').onclick = () => saveCommandToSelectedGroup(state.serQueue[idx].text, true);
       row.querySelector('[data-act="up"]').onclick = () => { if (idx > 0) { [state.serQueue[idx - 1], state.serQueue[idx]] = [state.serQueue[idx], state.serQueue[idx - 1]]; syncSerRawFromQueue(); renderSerialQueue(); } };
       row.querySelector('[data-act="down"]').onclick = () => { if (idx < state.serQueue.length - 1) { [state.serQueue[idx + 1], state.serQueue[idx]] = [state.serQueue[idx], state.serQueue[idx + 1]]; syncSerRawFromQueue(); renderSerialQueue(); } };
       row.querySelector('[data-act="del"]').onclick = () => { state.serQueue.splice(idx, 1); syncSerRawFromQueue(); renderSerialQueue(); };
     });
   }
 
-  function addCommandToSerialQueue(cmdText) {
+  function addCommandToSerialQueue(cmdText, opts = {}) {
     const clean = (cmdText || $('serAddInput').value).trim();
     if (!clean) return;
     if (!state.serQueue.some((c) => c.text === clean)) {
@@ -836,6 +860,10 @@
     }
     $('serAddInput').value = '';
     $('serSuggestMenu').classList.add('hidden');
+    if (!opts.skipGroup) {
+      const tgt = $('serTargetGroup') ? $('serTargetGroup').value : '';
+      if (tgt && tgt !== '__new__') saveCommandToSelectedGroup(clean, true);
+    }
   }
 
   let serSuggestTimer = null;
@@ -962,6 +990,8 @@
         const cmds = (row.commands && row.commands.length) ? row.commands : resolveCommands(row.platform, row.preset);
         setSerialBuilderCommands(cmds);
         renderCatalogBrowser('serial');
+        renderQuickPresetChips();
+        populateTargetGroupSelect(true);
         body.querySelectorAll('tr').forEach((x) => x.classList.toggle('selected', x === tr));
       };
       tr.querySelector('[data-f="selected"]').onchange = (e) => { row.selected = e.target.checked; updateSerialBtn(); };
@@ -973,6 +1003,7 @@
         $('serPresetPlatform').value = row.platform;
         populateSerialPresetSelect($('serBuilderPreset'), row.platform, false);
         renderSerialTable(); renderCatalogBrowser('serial');
+        renderQuickPresetChips(); populateTargetGroupSelect(true);
       };
       tr.querySelector('[data-f="preset"]').onchange = (e) => {
         row.preset = e.target.value;
@@ -1871,22 +1902,42 @@
     list.querySelectorAll('[data-use-ssh]').forEach((b) => {
       b.onclick = () => {
         const p = state.packs.find((x) => x.id === b.dataset.useSsh);
-        if (p) { $('cmdBuilderPlatform').value = p.platform; setBuilderCommands(p.commands); renderCatalogBrowser('ssh'); switchWorkspace('ssh'); $('packsDrawer').classList.add('hidden'); toast(`Loaded "${p.name}" into SSH Builder.`); }
+        if (p) {
+          if (p.platform && p.platform !== 'all' && state.platforms[p.platform]) $('cmdBuilderPlatform').value = p.platform;
+          populateSshPresetSelect($('cmdBuilderPreset'), $('cmdBuilderPlatform').value, false);
+          $('cmdBuilderPreset').value = `pack:${p.id}`;
+          setBuilderCommands(p.commands);
+          renderCatalogBrowser('ssh');
+          renderQuickPresetChips();
+          populateTargetGroupSelect(false, `pack:${p.id}`);
+          switchWorkspace('ssh');
+          $('packsDrawer').classList.add('hidden');
+          toast(`Loaded "${p.name}" into SSH Builder.`);
+        }
       };
     });
     list.querySelectorAll('[data-use-ser]').forEach((b) => {
       b.onclick = () => {
         const p = state.packs.find((x) => x.id === b.dataset.useSer);
-        if (p) { $('serPresetPlatform').value = p.platform; setSerialBuilderCommands(p.commands); renderCatalogBrowser('serial'); switchWorkspace('serial'); $('packsDrawer').classList.add('hidden'); toast(`Loaded "${p.name}" into Serial Builder.`); }
+        if (p) {
+          if (p.platform && p.platform !== 'all' && state.platforms[p.platform]) $('serPresetPlatform').value = p.platform;
+          populateSerialPresetSelect($('serBuilderPreset'), $('serPresetPlatform').value, false);
+          $('serBuilderPreset').value = `pack:${p.id}`;
+          setSerialBuilderCommands(p.commands);
+          renderCatalogBrowser('serial');
+          renderQuickPresetChips();
+          populateTargetGroupSelect(true, `pack:${p.id}`);
+          switchWorkspace('serial');
+          $('packsDrawer').classList.add('hidden');
+          toast(`Loaded "${p.name}" into Serial Builder.`);
+        }
       };
     });
     list.querySelectorAll('[data-del-pack]').forEach((b) => {
       b.onclick = async () => {
         const res = await api(`/api/command-packs/${encodeURIComponent(b.dataset.delPack)}`, { method: 'DELETE' });
         state.packs = res.packs || [];
-        renderPacksDrawer();
-        populateSshPresetSelect($('sshPreset'), $('sshPlatform').value);
-        populateSerialPresetSelect($('serBuilderPreset'), $('serPresetPlatform').value, false);
+        refreshCommandGroupUIs();
       };
     });
 
@@ -2159,31 +2210,212 @@
     sel.innerHTML = opts.join('');
   }
 
+  const PRESET_CHIP_LABELS = {
+    health_check: 'Health',
+    quick: 'Quick',
+    system: 'System',
+    optical: 'Optical',
+    interfaces: 'Interfaces',
+    routing: 'Routing',
+    ospf: 'OSPF',
+    bgp: 'BGP',
+    static_routes: 'Static',
+    vlans: 'VLANs',
+    neighbors: 'Neighbors',
+    vpn: 'VPN',
+    sessions: 'Sessions',
+    logs: 'Logs',
+    diagnostics: 'Diagnostics',
+    full: 'Full Diag',
+    config: 'Full Config',
+    serial_health: 'Health',
+    serial_optical: 'Optical',
+    serial_routing_full: 'Routing',
+    serial_audit: 'Full Audit',
+    serial_config: 'Config',
+  };
+  const SSH_CHIP_ORDER = [
+    'health_check', 'quick', 'system', 'optical', 'interfaces', 'routing',
+    'ospf', 'bgp', 'static_routes', 'vlans', 'neighbors', 'vpn', 'sessions',
+    'logs', 'diagnostics', 'full', 'config',
+  ];
+  const SER_CHIP_ORDER = ['serial_health', 'serial_optical', 'serial_routing_full', 'serial_audit', 'serial_config'];
+
+  function presetFriendlyLabel(key) {
+    return PRESET_CHIP_LABELS[key] || state.serialScenarios[key] || state.scenarios[key] || key;
+  }
+
+  function populateNewGroupScopeSelect(isSerial) {
+    const sel = $(isSerial ? 'serNewGroupScope' : 'sshNewGroupScope');
+    const plat = $(isSerial ? 'serPresetPlatform' : 'cmdBuilderPlatform').value || 'huawei';
+    if (!sel) return;
+    const curLabel = state.platforms[plat] || plat;
+    const opts = [
+      `<option value="${esc(plat)}">${esc(curLabel)} (Current)</option>`,
+      `<option value="all">All Device Categories</option>`,
+    ];
+    Object.entries(state.platforms).forEach(([k, lbl]) => {
+      if (k !== plat) opts.push(`<option value="${esc(k)}">${esc(lbl)}</option>`);
+    });
+    sel.innerHTML = opts.join('');
+    sel.value = plat;
+  }
+
+  function openNewGroupForm(isSerial) {
+    const form = $(isSerial ? 'serNewGroupForm' : 'sshNewGroupForm');
+    const inp = $(isSerial ? 'serNewGroupName' : 'sshNewGroupName');
+    if (!form || !inp) return;
+    populateNewGroupScopeSelect(isSerial);
+    form.classList.remove('hidden');
+    inp.focus();
+  }
+
+  function closeNewGroupForm(isSerial) {
+    const form = $(isSerial ? 'serNewGroupForm' : 'sshNewGroupForm');
+    const inp = $(isSerial ? 'serNewGroupName' : 'sshNewGroupName');
+    if (form) form.classList.add('hidden');
+    if (inp) inp.value = '';
+  }
+
+  async function submitNewGroupForm(isSerial) {
+    const inp = $(isSerial ? 'serNewGroupName' : 'sshNewGroupName');
+    const sel = $(isSerial ? 'serNewGroupScope' : 'sshNewGroupScope');
+    const name = (inp ? inp.value : '').trim();
+    if (!name) { toast('Enter a group name first.'); if (inp) inp.focus(); return; }
+    const platform = (sel && sel.value) || $(isSerial ? 'serPresetPlatform' : 'cmdBuilderPlatform').value || 'huawei';
+    try {
+      const res = await api('/api/command-packs', {
+        method: 'POST',
+        body: {
+          name,
+          platform,
+          category: 'Custom',
+          subcategory: 'User Group',
+          scope: 'both',
+          commands: [],
+          allow_empty: true,
+        },
+      });
+      state.packs = res.packs || [];
+      closeNewGroupForm(isSerial);
+      const targetVal = `pack:${res.pack.id}`;
+      refreshCommandGroupUIs(isSerial ? null : targetVal, isSerial ? targetVal : null);
+      const scopeLabel = platform === 'all' ? 'All Device Categories' : (state.platforms[platform] || platform);
+      toast(`Created group "${res.pack.name}" (${scopeLabel}) — now selected in "Save to group".`);
+    } catch (err) { toast(err.message, 4000); }
+  }
+
+  function populateTargetGroupSelect(isSerial, selectValue = null) {
+    const sel = $(isSerial ? 'serTargetGroup' : 'cmdTargetGroup');
+    if (!sel) return;
+    const plat = $(isSerial ? 'serPresetPlatform' : 'cmdBuilderPlatform').value || 'huawei';
+    const platLabel = state.platforms[plat] || plat;
+    const prevKey = isSerial ? 'serPrevGroupVal' : 'sshPrevGroupVal';
+    const desired = selectValue !== null ? selectValue : sel.value;
+
+    const customGroups = state.packs.filter((p) => !p.builtin && (p.platform === plat || p.platform === 'all'));
+    const customHtml = customGroups.length
+      ? `<optgroup label="Custom Groups">` + customGroups.map((p) => `<option value="pack:${esc(p.id)}">${esc(p.name)} (${p.commands.length})${p.platform === 'all' ? ' · All' : ''}</option>`).join('') + `</optgroup>`
+      : '';
+
+    const builtinKeys = [];
+    const seen = new Set();
+    if (isSerial) {
+      Object.keys(state.serialPresets[plat] || {}).forEach((k) => { if (!seen.has(k)) { seen.add(k); builtinKeys.push(k); } });
+    }
+    Object.keys(state.presets[plat] || {}).forEach((k) => { if (!seen.has(k)) { seen.add(k); builtinKeys.push(k); } });
+    const builtinHtml = builtinKeys.length
+      ? `<optgroup label="Built-in Groups (${esc(platLabel)})">` + builtinKeys.map((k) => `<option value="preset:${esc(plat)}:${esc(k)}">${esc(presetFriendlyLabel(k))} (${resolveCommands(plat, k).length})</option>`).join('') + `</optgroup>`
+      : '';
+
+    sel.innerHTML = `<option value="">Queue only (don't save to group)</option>${customHtml}${builtinHtml}<option value="__new__">＋ Create New Group…</option>`;
+    if (desired && desired !== '__new__' && [...sel.options].some((o) => o.value === desired)) {
+      sel.value = desired;
+    } else {
+      sel.value = '';
+    }
+    state[prevKey] = sel.value;
+  }
+
+  function refreshCommandGroupUIs(selectSshGroup = null, selectSerGroup = null) {
+    populateSshPresetSelect($('sshPreset'), $('sshPlatform').value);
+    populateSshPresetSelect($('cmdBuilderPreset'), $('cmdBuilderPlatform').value, false);
+    populateSerialPresetSelect($('serBuilderPreset'), $('serPresetPlatform').value, false);
+    renderQuickPresetChips();
+    populateTargetGroupSelect(false, selectSshGroup);
+    populateTargetGroupSelect(true, selectSerGroup);
+    if ($('packsDrawer') && !$('packsDrawer').classList.contains('hidden')) {
+      renderPacksDrawer();
+    }
+  }
+
+  async function saveCommandToSelectedGroup(cmd, isSerial) {
+    const clean = String(cmd || '').trim();
+    if (!clean) return;
+    const sel = $(isSerial ? 'serTargetGroup' : 'cmdTargetGroup');
+    const target = sel ? sel.value : '';
+    if (!target || target === '__new__') {
+      toast('Pick a group in "Save to group" or click "+ Group" first.');
+      if (sel) sel.focus();
+      return;
+    }
+    try {
+      if (target.startsWith('pack:')) {
+        const packId = target.slice(5);
+        const res = await api(`/api/command-packs/${encodeURIComponent(packId)}/commands`, {
+          method: 'POST',
+          body: { command: clean },
+        });
+        state.packs = res.packs || state.packs;
+        refreshCommandGroupUIs(isSerial ? null : target, isSerial ? target : null);
+        toast(`Saved "${clean}" to group "${res.pack.name}".`);
+      } else if (target.startsWith('preset:')) {
+        const [, pPlat, ...rest] = target.split(':');
+        const pKey = rest.join(':');
+        const res = await api('/api/preset-groups/commands', {
+          method: 'POST',
+          body: { platform: pPlat, preset: pKey, command: clean },
+        });
+        state.presetAdditions = res.preset_additions || state.presetAdditions;
+        refreshCommandGroupUIs(isSerial ? null : target, isSerial ? target : null);
+        const pLabel = state.platforms[pPlat] || pPlat;
+        toast(`Saved "${clean}" to "${presetFriendlyLabel(pKey)}" (${pLabel}).`);
+      }
+    } catch (err) { toast(err.message, 4000); }
+  }
+
   function renderQuickPresetChips() {
-    const QUICK_SSH = [
-      ['health_check', 'Health'],
-      ['optical', 'Optical'],
-      ['routing', 'Routing'],
-      ['ospf', 'OSPF'],
-      ['bgp', 'BGP'],
-      ['static_routes', 'Static'],
-      ['diagnostics', 'Diagnostics'],
-      ['config', 'Full Config'],
-    ];
-    const QUICK_SER = [
-      ['serial_health', 'Health'],
-      ['serial_optical', 'Optical'],
-      ['serial_routing_full', 'Routing'],
-      ['serial_audit', 'Full Audit'],
-      ['serial_config', 'Config'],
-    ];
-    const bindRow = (hostId, list, isSerial) => {
+    const bindRow = (hostId, order, isSerial) => {
       const host = $(hostId);
       if (!host) return;
       const plat = $(isSerial ? 'serPresetPlatform' : 'cmdBuilderPlatform').value || 'huawei';
       const map = isSerial ? (state.serialPresets[plat] || {}) : (state.presets[plat] || {});
-      const avail = list.filter(([k]) => Boolean(map[k]));
-      host.innerHTML = avail.map(([k, lbl]) => `<button type="button" class="qp-chip" data-qp="${esc(k)}">${esc(lbl)}</button>`).join('');
+      const stdMap = state.presets[plat] || {};
+      const keys = [];
+      const seen = new Set();
+      order.forEach((k) => { if (map[k] && !seen.has(k)) { seen.add(k); keys.push(k); } });
+      Object.keys(map).forEach((k) => { if (!seen.has(k)) { seen.add(k); keys.push(k); } });
+      if (isSerial) {
+        Object.keys(stdMap).forEach((k) => { if (!seen.has(k) && ['optical', 'ospf', 'bgp', 'static_routes', 'interfaces', 'logs'].includes(k)) { seen.add(k); keys.push(k); } });
+      }
+      const addMap = state.presetAdditions[plat] || {};
+      const allAddMap = state.presetAdditions.all || {};
+
+      const builtinHtml = keys.map((k) => {
+        const extra = (addMap[k] || []).length + (allAddMap[k] || []).length;
+        const badge = extra ? ` +${extra}` : '';
+        return `<button type="button" class="qp-chip" data-qp="${esc(k)}">${esc(presetFriendlyLabel(k))}${esc(badge)}</button>`;
+      }).join('');
+
+      const customGroups = state.packs.filter((p) => !p.builtin && (p.platform === plat || p.platform === 'all'));
+      const customHtml = customGroups.map((p) => {
+        const scopeHint = p.platform === 'all' ? ' · All' : '';
+        return `<button type="button" class="qp-chip qp-custom" data-cg="${esc(p.id)}" title="${esc(p.name)} (${p.commands.length} cmds${scopeHint})"><span>${esc(p.name)} (${p.commands.length})</span><span class="qp-del" data-del-grp="${esc(p.id)}" title="Delete group">×</span></button>`;
+      }).join('');
+
+      const addBtnHtml = `<button type="button" class="qp-chip qp-add" data-add-grp="1" title="Create a new command group for this device category or all categories">+ Group</button>`;
+      host.innerHTML = builtinHtml + customHtml + addBtnHtml;
+
       host.querySelectorAll('[data-qp]').forEach((btn) => {
         btn.onclick = () => {
           const pk = btn.dataset.qp;
@@ -2195,13 +2427,49 @@
             setBuilderCommands(cmds);
             $('cmdBuilderPreset').value = pk;
           }
+          populateTargetGroupSelect(isSerial, `preset:${plat}:${pk}`);
           host.querySelectorAll('.qp-chip').forEach((x) => x.classList.toggle('active', x === btn));
-          toast(`Loaded "${btn.textContent}" (${cmds.length} commands) — click Apply or Collect.`);
+          toast(`Loaded "${presetFriendlyLabel(pk)}" (${cmds.length} commands) — click Apply or Collect.`);
         };
       });
+
+      host.querySelectorAll('[data-cg]').forEach((btn) => {
+        btn.onclick = async (e) => {
+          const delEl = e.target.closest('[data-del-grp]');
+          if (delEl) {
+            e.stopPropagation();
+            const gid = delEl.dataset.delGrp;
+            const grp = state.packs.find((p) => p.id === gid);
+            if (!grp || !window.confirm(`Delete custom group "${grp.name}"?`)) return;
+            try {
+              const res = await api(`/api/command-packs/${encodeURIComponent(gid)}`, { method: 'DELETE' });
+              state.packs = res.packs || [];
+              refreshCommandGroupUIs();
+              toast(`Deleted group "${grp.name}".`);
+            } catch (err) { toast(err.message); }
+            return;
+          }
+          const gid = btn.dataset.cg;
+          const grp = state.packs.find((p) => p.id === gid);
+          if (!grp) return;
+          if (isSerial) {
+            setSerialBuilderCommands(grp.commands);
+            $('serBuilderPreset').value = `pack:${grp.id}`;
+          } else {
+            setBuilderCommands(grp.commands);
+            $('cmdBuilderPreset').value = `pack:${grp.id}`;
+          }
+          populateTargetGroupSelect(isSerial, `pack:${grp.id}`);
+          host.querySelectorAll('.qp-chip').forEach((x) => x.classList.toggle('active', x === btn));
+          toast(`Loaded group "${grp.name}" (${grp.commands.length} commands).`);
+        };
+      });
+
+      const addChip = host.querySelector('[data-add-grp]');
+      if (addChip) addChip.onclick = () => openNewGroupForm(isSerial);
     };
-    bindRow('sshQuickPresetChips', QUICK_SSH, false);
-    bindRow('serQuickPresetChips', QUICK_SER, true);
+    bindRow('sshQuickPresetChips', SSH_CHIP_ORDER, false);
+    bindRow('serQuickPresetChips', SER_CHIP_ORDER, true);
   }
 
   async function loadBookmarksIntoSsh(ids = null, overrideCategory = '', overrideSubcategory = '') {
@@ -2814,8 +3082,23 @@
     };
 
     // Command Builder events (SSH)
-    $('cmdBuilderPlatform').onchange = () => { populateSshPresetSelect($('cmdBuilderPreset'), $('cmdBuilderPlatform').value, false); renderCatalogBrowser('ssh'); renderQuickPresetChips(); };
+    $('cmdBuilderPlatform').onchange = () => { populateSshPresetSelect($('cmdBuilderPreset'), $('cmdBuilderPlatform').value, false); renderCatalogBrowser('ssh'); renderQuickPresetChips(); populateTargetGroupSelect(false); };
     $('cmdBuilderPreset').onchange = () => { setBuilderCommands(resolveCommands($('cmdBuilderPlatform').value, $('cmdBuilderPreset').value)); };
+    $('cmdTargetGroup').onchange = () => {
+      if ($('cmdTargetGroup').value === '__new__') {
+        $('cmdTargetGroup').value = state.sshPrevGroupVal || '';
+        openNewGroupForm(false);
+      } else {
+        state.sshPrevGroupVal = $('cmdTargetGroup').value;
+      }
+    };
+    $('cmdNewGroupBtn').onclick = () => openNewGroupForm(false);
+    $('sshNewGroupCreateBtn').onclick = () => submitNewGroupForm(false);
+    $('sshNewGroupCancelBtn').onclick = () => closeNewGroupForm(false);
+    $('sshNewGroupName').onkeydown = (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); submitNewGroupForm(false); }
+      else if (e.key === 'Escape') { e.preventDefault(); closeNewGroupForm(false); }
+    };
     const setSshBuilderMode = (m) => {
       state.cmdBuilderMode = m;
       $('cmdModeVisual').classList.toggle('active', m === 'visual');
@@ -2866,8 +3149,7 @@
       try {
         const res = await api('/api/command-packs', { method: 'POST', body: { name, platform: $('cmdBuilderPlatform').value, commands: cmds, scope: 'both' } });
         state.packs = res.packs || [];
-        populateSshPresetSelect($('sshPreset'), $('sshPlatform').value);
-        populateSshPresetSelect($('cmdBuilderPreset'), $('cmdBuilderPlatform').value, false);
+        refreshCommandGroupUIs(`pack:${res.pack.id}`, null);
         toast(`Saved pack "${name}".`);
       } catch (e) { toast(e.message); }
     };
@@ -2899,8 +3181,23 @@
     $('serResetAfterBtn').onclick = resetSerialRun;
     $('serViewHistoryBtn').onclick = () => switchWorkspace('history');
     $('serOpenRunBtn').onclick = () => { if (state.serActiveRun?.run_dir) api('/api/history/open', { method: 'POST', body: { path: state.serActiveRun.run_dir } }); };
-    $('serPresetPlatform').onchange = () => { populateSerialPresetSelect($('serBuilderPreset'), $('serPresetPlatform').value, false); renderCatalogBrowser('serial'); renderQuickPresetChips(); };
+    $('serPresetPlatform').onchange = () => { populateSerialPresetSelect($('serBuilderPreset'), $('serPresetPlatform').value, false); renderCatalogBrowser('serial'); renderQuickPresetChips(); populateTargetGroupSelect(true); };
     $('serBuilderPreset').onchange = () => { setSerialBuilderCommands(resolveCommands($('serPresetPlatform').value, $('serBuilderPreset').value)); };
+    $('serTargetGroup').onchange = () => {
+      if ($('serTargetGroup').value === '__new__') {
+        $('serTargetGroup').value = state.serPrevGroupVal || '';
+        openNewGroupForm(true);
+      } else {
+        state.serPrevGroupVal = $('serTargetGroup').value;
+      }
+    };
+    $('serNewGroupBtn').onclick = () => openNewGroupForm(true);
+    $('serNewGroupCreateBtn').onclick = () => submitNewGroupForm(true);
+    $('serNewGroupCancelBtn').onclick = () => closeNewGroupForm(true);
+    $('serNewGroupName').onkeydown = (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); submitNewGroupForm(true); }
+      else if (e.key === 'Escape') { e.preventDefault(); closeNewGroupForm(true); }
+    };
     const setSerBuilderMode = (m) => {
       state.serBuilderMode = m;
       $('serModeVisual').classList.toggle('active', m === 'visual');
@@ -2957,8 +3254,7 @@
       try {
         const res = await api('/api/command-packs', { method: 'POST', body: { name, platform: $('serPresetPlatform').value, commands: cmds, scope: 'both' } });
         state.packs = res.packs || [];
-        populateSshPresetSelect($('sshPreset'), $('sshPlatform').value);
-        populateSerialPresetSelect($('serBuilderPreset'), $('serPresetPlatform').value, false);
+        refreshCommandGroupUIs(null, `pack:${res.pack.id}`);
         toast(`Saved pack "${name}".`);
       } catch (e) { toast(e.message); }
     };
@@ -3133,9 +3429,7 @@
         state.packs = res.packs || [];
         $('packForm').classList.add('hidden');
         $('packForm').reset();
-        renderPacksDrawer();
-        populateSshPresetSelect($('sshPreset'), $('sshPlatform').value);
-        populateSerialPresetSelect($('serBuilderPreset'), $('serPresetPlatform').value, false);
+        refreshCommandGroupUIs();
         toast('Command pack saved.');
       } catch (err) { toast(err.message); }
     };
@@ -3232,6 +3526,7 @@
       state.serialPresets = data.serial_presets || {};
       state.catalog = data.catalog || {};
       state.packs = data.packs || [];
+      state.presetAdditions = data.preset_additions || {};
       state.dictionary = data.dictionary || [];
       state.storage = data.storage || null;
       state.vault = data.vault || [];
@@ -3241,16 +3536,18 @@
       rebuildSuggestIndex();
       renderWorkspaceProfiles();
       renderBookmarkGroupSelect();
-      renderQuickPresetChips();
 
       populatePlatformSelect($('sshPlatform'), 'huawei');
       populatePlatformSelect($('cmdBuilderPlatform'), 'huawei');
       populatePlatformSelect($('serPresetPlatform'), 'huawei');
-      populatePlatformSelect($('packPlatformInput'), 'huawei');
+      $('packPlatformInput').innerHTML = `<option value="all">All Device Categories</option>` + Object.entries(state.platforms).map(([k, l]) => `<option value="${esc(k)}">${esc(l)}</option>`).join('');
       $('dictPlatformInput').innerHTML = `<option value="all">All Platforms</option>` + Object.entries(state.platforms).map(([k, l]) => `<option value="${esc(k)}">${esc(l)}</option>`).join('');
       populateSshPresetSelect($('sshPreset'), 'huawei');
       populateSshPresetSelect($('cmdBuilderPreset'), 'huawei', false);
       populateSerialPresetSelect($('serBuilderPreset'), 'huawei', false);
+      renderQuickPresetChips();
+      populateTargetGroupSelect(false);
+      populateTargetGroupSelect(true);
       setBuilderCommands(resolveCommands('huawei', 'quick'));
       setSerialBuilderCommands(resolveCommands('huawei', 'serial_audit'));
       renderCatalogBrowser('ssh');

@@ -19,6 +19,7 @@ from netdesk_naming import slug_label
 CONFIG_DIR = Path(os.environ.get('XDG_CONFIG_HOME', Path.home() / '.config')) / 'netdesk'
 PACKS_PATH = CONFIG_DIR / 'command-packs.json'
 DICT_PATH = CONFIG_DIR / 'dictionary.json'
+PRESET_ADDITIONS_PATH = CONFIG_DIR / 'preset-additions.json'
 HOTPLUG_SETTINGS_PATH = CONFIG_DIR / 'serial-hotplug.json'
 
 DEFAULT_HOTPLUG_SETTINGS: dict[str, Any] = {
@@ -215,7 +216,9 @@ def _atomic_write_json(path: Path, value: Any, mode: int = 0o600) -> None:
         tmp.unlink(missing_ok=True)
 
 
-def _clean_commands(commands: Any) -> list[str]:
+def _clean_commands(commands: Any, allow_empty: bool = False) -> list[str]:
+    if commands is None and allow_empty:
+        return []
     if isinstance(commands, str):
         items = [ln.strip() for ln in commands.splitlines() if ln.strip() and not ln.lstrip().startswith('#')]
     elif isinstance(commands, list):
@@ -223,10 +226,23 @@ def _clean_commands(commands: Any) -> list[str]:
     else:
         raise ValueError('Commands must be a list or multiline text.')
     if not items:
+        if allow_empty:
+            return []
         raise ValueError('Enter at least one command.')
     if any('\n' in c or '\r' in c or '\x00' in c for c in items):
         raise ValueError('Commands must be single-line strings.')
     return items[:200]
+
+
+def _clean_single_command(command: Any) -> str:
+    clean = str(command or '').strip()
+    if not clean:
+        raise ValueError('Enter a command to add.')
+    if '\n' in clean or '\r' in clean or '\x00' in clean:
+        raise ValueError('Commands must be single-line strings.')
+    if len(clean) > 300:
+        raise ValueError('Command is too long (max 300 characters).')
+    return clean
 
 
 # Command Packs (local JSON + optional PostgreSQL `netdesk.command_packs`) ---
@@ -245,7 +261,7 @@ def _load_custom_packs(path: Path = PACKS_PATH) -> list[dict[str, Any]]:
         return [
             {**p, 'subcategory': p.get('subcategory') or 'General'}
             for p in data
-            if isinstance(p, dict) and p.get('id') and p.get('name') and p.get('commands')
+            if isinstance(p, dict) and p.get('id') and p.get('name') and isinstance(p.get('commands'), list)
         ]
     except (OSError, ValueError):
         return []
@@ -261,7 +277,7 @@ def save_pack(payload: dict[str, Any], path: Path = PACKS_PATH) -> dict[str, Any
     if not name or len(name) > 80:
         raise ValueError('Give the command pack a name (1–80 characters).')
     platform = str(payload.get('platform') or 'huawei').strip()
-    if platform not in n.PRESETS:
+    if platform != 'all' and platform not in n.PRESETS:
         raise ValueError(f'Unsupported platform: {platform}')
     category = str(payload.get('category') or 'Custom').strip()[:40] or 'Custom'
     subcategory = str(payload.get('subcategory') or 'General').strip()[:40] or 'General'
@@ -269,7 +285,7 @@ def save_pack(payload: dict[str, Any], path: Path = PACKS_PATH) -> dict[str, Any
     if scope not in ('ssh', 'serial', 'both'):
         scope = 'both'
     description = str(payload.get('description') or '').strip()[:200]
-    commands = _clean_commands(payload.get('commands'))
+    commands = _clean_commands(payload.get('commands'), allow_empty=bool(payload.get('allow_empty', False)))
 
     pack_id = str(payload.get('id') or '').strip()
     if pack_id.startswith('builtin-'):
@@ -301,6 +317,43 @@ def save_pack(payload: dict[str, Any], path: Path = PACKS_PATH) -> dict[str, Any
     return record
 
 
+def append_command_to_pack(pack_id: str, command: str, path: Path = PACKS_PATH) -> dict[str, Any]:
+    if pack_id.startswith('builtin-'):
+        raise ValueError('Built-in packs cannot be modified directly.')
+    clean = _clean_single_command(command)
+    packs = _load_custom_packs(path)
+    for existing in packs:
+        if existing.get('id') == pack_id:
+            cmds = list(existing.get('commands') or [])
+            if clean not in cmds:
+                if len(cmds) >= 200:
+                    raise ValueError('Command group is full (max 200 commands).')
+                cmds.append(clean)
+            existing['commands'] = cmds
+            existing['builtin'] = False
+            _atomic_write_json(path, {'version': 1, 'packs': packs})
+            if path == PACKS_PATH:
+                db.upsert_pack_db(existing)
+            return dict(existing)
+    raise ValueError('Command group not found.')
+
+
+def remove_command_from_pack(pack_id: str, command: str, path: Path = PACKS_PATH) -> dict[str, Any]:
+    if pack_id.startswith('builtin-'):
+        raise ValueError('Built-in packs cannot be modified directly.')
+    target = str(command or '').strip()
+    packs = _load_custom_packs(path)
+    for existing in packs:
+        if existing.get('id') == pack_id:
+            existing['commands'] = [c for c in (existing.get('commands') or []) if c != target]
+            existing['builtin'] = False
+            _atomic_write_json(path, {'version': 1, 'packs': packs})
+            if path == PACKS_PATH:
+                db.upsert_pack_db(existing)
+            return dict(existing)
+    raise ValueError('Command group not found.')
+
+
 def delete_pack(pack_id: str, path: Path = PACKS_PATH) -> bool:
     if pack_id.startswith('builtin-'):
         raise ValueError('Built-in packs cannot be deleted.')
@@ -312,6 +365,81 @@ def delete_pack(pack_id: str, path: Path = PACKS_PATH) -> bool:
     if path == PACKS_PATH:
         db.delete_pack_db(pack_id)
     return True
+
+
+# Built-in Preset Group Extensions (per-platform or 'all') -------------------
+
+def list_preset_additions(path: Path = PRESET_ADDITIONS_PATH) -> dict[str, dict[str, list[str]]]:
+    if not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding='utf-8'))
+        raw = data.get('additions', data) if isinstance(data, dict) else {}
+        if not isinstance(raw, dict):
+            return {}
+        out: dict[str, dict[str, list[str]]] = {}
+        for plat, presets in raw.items():
+            if not isinstance(plat, str) or not isinstance(presets, dict):
+                continue
+            cleaned_presets: dict[str, list[str]] = {}
+            for key, cmds in presets.items():
+                if not isinstance(key, str) or not isinstance(cmds, list):
+                    continue
+                valid_cmds = [str(c).strip() for c in cmds if str(c).strip()]
+                if valid_cmds:
+                    cleaned_presets[key] = valid_cmds[:200]
+            if cleaned_presets:
+                out[plat] = cleaned_presets
+        return out
+    except (OSError, ValueError):
+        return {}
+
+
+def add_preset_command(
+    platform: str,
+    preset_key: str,
+    command: str,
+    path: Path = PRESET_ADDITIONS_PATH,
+) -> dict[str, dict[str, list[str]]]:
+    plat = str(platform or '').strip()
+    if plat != 'all' and plat not in n.PRESETS:
+        raise ValueError(f'Unsupported platform: {plat}')
+    key = str(preset_key or '').strip()
+    if not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', key):
+        raise ValueError('Invalid preset group key.')
+    clean = _clean_single_command(command)
+    additions = list_preset_additions(path)
+    plat_map = additions.setdefault(plat, {})
+    cmds = plat_map.setdefault(key, [])
+    if clean not in cmds:
+        if len(cmds) >= 200:
+            raise ValueError('Preset group additions are full (max 200 commands).')
+        cmds.append(clean)
+    _atomic_write_json(path, {'version': 1, 'additions': additions})
+    return additions
+
+
+def remove_preset_command(
+    platform: str,
+    preset_key: str,
+    command: str,
+    path: Path = PRESET_ADDITIONS_PATH,
+) -> dict[str, dict[str, list[str]]]:
+    plat = str(platform or '').strip()
+    key = str(preset_key or '').strip()
+    target = str(command or '').strip()
+    additions = list_preset_additions(path)
+    plat_map = additions.get(plat)
+    if plat_map and key in plat_map:
+        kept = [c for c in plat_map[key] if c != target]
+        if kept:
+            plat_map[key] = kept
+        else:
+            del plat_map[key]
+        if not plat_map:
+            del additions[plat]
+        _atomic_write_json(path, {'version': 1, 'additions': additions})
+    return additions
 
 
 # Custom Dictionary (local JSON + optional PG `netdesk.custom_dictionary`) ---

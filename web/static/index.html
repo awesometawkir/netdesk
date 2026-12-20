@@ -7,7 +7,7 @@
   <title>NetDesk Studio</title>
   <link rel="icon" type="image/svg+xml" href="/static/icon.svg" />
   <link rel="stylesheet" href="/static/vendor/xterm/xterm.css" />
-  <link rel="stylesheet" href="/static/studio.css?v=20261220d" />
+  <link rel="stylesheet" href="/static/studio.css?v=20261220e" />
 </head>
 <body class="studio-dark">
   <!-- Studio Top Bar (matches Aether Terminal) -->
@@ -265,12 +265,25 @@
             <select id="cmdBuilderPreset"></select>
           </div>
           <div id="sshQuickPresetChips" class="quick-preset-chips" aria-label="Quick SSH presets"></div>
+          <div id="sshNewGroupForm" class="new-group-bar hidden">
+            <input id="sshNewGroupName" type="text" placeholder="New group name (e.g. Core Audit)" maxlength="80" autocomplete="off" />
+            <div class="new-group-controls">
+              <select id="sshNewGroupScope" title="Device category scope"></select>
+              <button id="sshNewGroupCreateBtn" type="button" class="mini-pill active">Create</button>
+              <button id="sshNewGroupCancelBtn" type="button" class="mini-pill">Cancel</button>
+            </div>
+          </div>
 
           <div id="cmdVisualPane" class="cmd-visual-pane">
             <div class="ac-wrap">
               <input id="cmdAddInput" type="text" placeholder="Command or alias (hw-opt, dis cur) · Tab/?" autocomplete="off" />
               <button id="cmdAddBtn" class="mini-pill active">Add</button>
               <div id="cmdSuggestMenu" class="ac-menu hidden"></div>
+            </div>
+            <div class="cmd-group-row">
+              <span class="cmd-group-lbl">Save to group:</span>
+              <select id="cmdTargetGroup" class="cmd-group-sel" title="Choose a command group when adding commands"></select>
+              <button id="cmdNewGroupBtn" type="button" class="mini-pill" title="Create a new command group">+ Group</button>
             </div>
             <div id="cmdQueueList" class="cmd-queue"></div>
           </div>
@@ -422,12 +435,25 @@
             <select id="serBuilderPreset"></select>
           </div>
           <div id="serQuickPresetChips" class="quick-preset-chips" aria-label="Quick Serial presets"></div>
+          <div id="serNewGroupForm" class="new-group-bar hidden">
+            <input id="serNewGroupName" type="text" placeholder="New group name (e.g. Rack Audit)" maxlength="80" autocomplete="off" />
+            <div class="new-group-controls">
+              <select id="serNewGroupScope" title="Device category scope"></select>
+              <button id="serNewGroupCreateBtn" type="button" class="mini-pill active">Create</button>
+              <button id="serNewGroupCancelBtn" type="button" class="mini-pill">Cancel</button>
+            </div>
+          </div>
 
           <div id="serVisualPane" class="cmd-visual-pane">
             <div class="ac-wrap">
               <input id="serAddInput" type="text" placeholder="Command or alias (sh-opt, hw-bgp) · Tab/?" autocomplete="off" />
               <button id="serAddBtn" class="mini-pill active">Add</button>
               <div id="serSuggestMenu" class="ac-menu hidden"></div>
+            </div>
+            <div class="cmd-group-row">
+              <span class="cmd-group-lbl">Save to group:</span>
+              <select id="serTargetGroup" class="cmd-group-sel" title="Choose a command group when adding commands"></select>
+              <button id="serNewGroupBtn" type="button" class="mini-pill" title="Create a new command group">+ Group</button>
             </div>
             <div id="serQueueList" class="cmd-queue"></div>
           </div>
@@ -1024,7 +1050,7 @@
   <script src="/static/vendor/xterm/addon-web-links.js"></script>
   <script src="/static/vendor/xterm/addon-search.js"></script>
   <script src="/static/vendor/xterm/addon-webgl.js"></script>
-  <script src="/static/themes.js?v=20261220d"></script>
-  <script src="/static/app.js?v=20261220d"></script>
+  <script src="/static/themes.js?v=20261220e"></script>
+  <script src="/static/app.js?v=20261220e"></script>
 </body>
 </html>

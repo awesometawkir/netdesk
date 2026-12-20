@@ -578,6 +578,7 @@ async def bootstrap() -> dict[str, Any]:
         'categories': cmd_help.CATEGORIES,
         'catalog': {p: cmd_help.structured_catalog(p) for p in ('huawei', 'cisco_ios', 'cisco_nxos')},
         'packs': store.list_packs(),
+        'preset_additions': store.list_preset_additions(),
         'dictionary': store.list_dictionary(),
         'storage': netdesk_db.db_status(),
         'vault': vault.list_public(),
@@ -739,6 +740,54 @@ async def api_delete_pack(pack_id: str) -> dict[str, Any]:
     try:
         ok = store.delete_pack(pack_id)
         return {'ok': ok, 'packs': store.list_packs()}
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+
+
+@app.post('/api/command-packs/{pack_id}/commands', dependencies=[Depends(require_auth)])
+async def api_append_pack_command(pack_id: str, request: Request) -> dict[str, Any]:
+    payload = await request.json()
+    try:
+        pack = store.append_command_to_pack(pack_id, payload.get('command', ''))
+        return {'ok': True, 'pack': pack, 'packs': store.list_packs()}
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+
+
+@app.delete('/api/command-packs/{pack_id}/commands', dependencies=[Depends(require_auth)])
+async def api_remove_pack_command(pack_id: str, command: str = Query(...)) -> dict[str, Any]:
+    try:
+        pack = store.remove_command_from_pack(pack_id, command)
+        return {'ok': True, 'pack': pack, 'packs': store.list_packs()}
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+
+
+# Built-in Preset Group Extensions --------------------------------------------
+
+@app.post('/api/preset-groups/commands', dependencies=[Depends(require_auth)])
+async def api_add_preset_command(request: Request) -> dict[str, Any]:
+    payload = await request.json()
+    try:
+        additions = store.add_preset_command(
+            payload.get('platform', ''),
+            payload.get('preset', ''),
+            payload.get('command', ''),
+        )
+        return {'ok': True, 'preset_additions': additions}
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+
+
+@app.delete('/api/preset-groups/commands', dependencies=[Depends(require_auth)])
+async def api_remove_preset_command(
+    platform: str = Query(...),
+    preset: str = Query(...),
+    command: str = Query(...),
+) -> dict[str, Any]:
+    try:
+        additions = store.remove_preset_command(platform, preset, command)
+        return {'ok': True, 'preset_additions': additions}
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error))
 
