@@ -16,7 +16,7 @@
   const DEFAULT_PREFS = {
     termTheme: 'obsidian',
     termFont: 'cascadia',
-    termFontSize: 15,
+    termFontSize: 18,
     termLineHeight: 1.14,
     termLetterSpacing: 0,
     termPadding: 12,
@@ -24,7 +24,7 @@
     termCursorBlink: true,
     copyOnSelect: false,
     liveSuggest: true,
-    uiFontSize: 14,
+    uiFontSize: 15.5,
   };
 
   function loadPrefs() {
@@ -61,6 +61,9 @@
     vault: [],
     sshConfig: [],
     bookmarks: [],
+    sshGroups: [],
+    openSshGroups: new Set(),
+    bmMode: 'shared',
     bmCat: 'All',
     bmSub: 'All',
     suggestIndex: [],
@@ -1964,97 +1967,157 @@
     });
   }
 
+  function setBmFormMode(mode) {
+    state.bmMode = mode || 'single';
+    if ($('bmModeTabs')) $('bmModeTabs').querySelectorAll('[data-bm-mode]').forEach((b) => b.classList.toggle('active', b.dataset.bmMode === state.bmMode));
+    if ($('bmSingleFields')) $('bmSingleFields').classList.toggle('hidden', state.bmMode !== 'single');
+    if ($('bmSharedFields')) $('bmSharedFields').classList.toggle('hidden', state.bmMode !== 'shared');
+    if ($('bmLinesFields')) $('bmLinesFields').classList.toggle('hidden', state.bmMode !== 'lines');
+    if ($('bmUserInput')) $('bmUserInput').classList.toggle('hidden', state.bmMode === 'lines');
+    if ($('bmPasswordInput')) $('bmPasswordInput').classList.toggle('hidden', state.bmMode === 'lines');
+  }
+
+  let ndGrpCtxTarget = '';
+  let ndDevCtxTarget = null;
+  function hideNdSshCtx() {
+    if ($('sshGroupCtxMenu')) $('sshGroupCtxMenu').classList.add('hidden');
+    if ($('sshDeviceCtxMenu')) $('sshDeviceCtxMenu').classList.add('hidden');
+  }
+  function openNdGroupCtx(x, y, grp) {
+    hideNdSshCtx();
+    ndGrpCtxTarget = grp;
+    const m = $('sshGroupCtxMenu');
+    if (!m) return;
+    m.style.left = `${Math.min(x, window.innerWidth - 240)}px`;
+    m.style.top = `${Math.min(y, window.innerHeight - 230)}px`;
+    m.classList.remove('hidden');
+  }
+  function openNdDeviceCtx(x, y, dev) {
+    hideNdSshCtx();
+    ndDevCtxTarget = dev;
+    const m = $('sshDeviceCtxMenu');
+    const host = $('sshDeviceGroupChoices');
+    if (!m || !host) return;
+    const groups = [...new Set([...(state.sshGroups || []), ...(state.bookmarks || []).map((b) => b.category || 'General')])];
+    host.innerHTML = groups.map((g) => `<button type="button" class="ctx-item" data-mv-grp="${esc(g)}"><span>${!dev.isSshConfig && (dev.category || 'General') === g ? '✓ ' : '→ '}${esc(g)}</span></button>`).join('');
+    host.querySelectorAll('[data-mv-grp]').forEach((b) => {
+      b.onclick = async () => { hideNdSshCtx(); await assignNdDeviceToGroup(dev, b.dataset.mvGrp); };
+    });
+    const eb = m.querySelector('[data-dact="edit"]'); const db = m.querySelector('[data-dact="delete"]');
+    if (eb) eb.classList.toggle('hidden', Boolean(dev.isSshConfig));
+    if (db) db.classList.toggle('hidden', Boolean(dev.isSshConfig));
+    m.style.left = `${Math.min(x, window.innerWidth - 240)}px`;
+    m.style.top = `${Math.min(y, window.innerHeight - 310)}px`;
+    m.classList.remove('hidden');
+  }
+  async function assignNdDeviceToGroup(dev, grp) {
+    if (dev.isSshConfig) {
+      const r = await api('/api/bookmarks', { method: 'POST', body: { name: dev.name, category: grp, host: dev.host, port: dev.port || 22, platform: 'linux', username: dev.username || '' } });
+      state.bookmarks = r.bookmarks || []; state.sshGroups = [...new Set([...(state.sshGroups || []), grp])];
+    } else if (dev.id) {
+      const r = await api(`/api/bookmarks/${encodeURIComponent(dev.id)}/group`, { method: 'PATCH', body: { category: grp } });
+      state.bookmarks = r.bookmarks || []; state.sshGroups = r.groups || [];
+    }
+    state.openSshGroups.add(grp);
+    renderBookmarksDrawer();
+    renderBookmarkGroupSelect();
+    toast(`Moved "${dev.name}" to group "${grp}".`);
+  }
+
   function renderBookmarksDrawer() {
     const list = $('bmList');
     if (!list) return;
     const all = state.bookmarks || [];
-    const cats = ['All', ...new Set(all.map((b) => b.category || 'General'))];
-    if (!cats.includes(state.bmCat)) state.bmCat = 'All';
-    if ($('bmCategoryList')) $('bmCategoryList').innerHTML = cats.filter((c) => c !== 'All').map((c) => `<option value="${esc(c)}"></option>`).join('');
+    const groupNames = [...new Set([...(state.sshGroups || []), ...all.map((b) => b.category || 'General')])].sort((a, b) => a.localeCompare(b));
+    if ($('bmCategoryList')) $('bmCategoryList').innerHTML = groupNames.map((c) => `<option value="${esc(c)}"></option>`).join('');
     if ($('bmSubcategoryList')) $('bmSubcategoryList').innerHTML = [...new Set(all.map((b) => b.subcategory || 'Default'))].map((s) => `<option value="${esc(s)}"></option>`).join('');
-    if ($('bmCatChips')) {
-      $('bmCatChips').innerHTML = cats.map((c) => `<button type="button" class="filter-pill ${state.bmCat === c ? 'active' : ''}" data-bc="${esc(c)}">${esc(c)}</button>`).join('');
-      $('bmCatChips').querySelectorAll('[data-bc]').forEach((b) => { b.onclick = () => { state.bmCat = b.dataset.bc; state.bmSub = 'All'; renderBookmarksDrawer(); }; });
-    }
-    const subs = state.bmCat === 'All' ? [] : ['All', ...new Set(all.filter((b) => b.category === state.bmCat).map((b) => b.subcategory || 'Default'))];
-    if (!subs.includes(state.bmSub)) state.bmSub = 'All';
-    if ($('bmSubChips')) {
-      $('bmSubChips').innerHTML = subs.length > 1 ? subs.map((s) => `<button type="button" class="filter-pill ${state.bmSub === s ? 'active' : ''}" data-bs="${esc(s)}">${esc(s)}</button>`).join('') : '';
-      $('bmSubChips').querySelectorAll('[data-bs]').forEach((b) => { b.onclick = () => { state.bmSub = b.dataset.bs; renderBookmarksDrawer(); }; });
-    }
     const q = (($('bmSearchInput') && $('bmSearchInput').value) || '').toLowerCase().trim();
-    const items = all.filter((b) => {
-      if (state.bmCat !== 'All' && b.category !== state.bmCat) return false;
-      if (state.bmSub !== 'All' && b.subcategory !== state.bmSub) return false;
-      if (q && !`${b.name} ${b.host} ${b.username} ${b.category} ${b.subcategory} ${b.platform} ${b.notes || ''}`.toLowerCase().includes(q)) return false;
-      return true;
-    });
-    list.innerHTML = items.map((b) => `
-      <div class="pack-card">
-        <div class="pack-card-head">
-          <span class="pack-name">${esc(b.name)}</span>
-          <span style="display:flex;gap:4px;align-items:center">
-            ${b.has_password ? '<span class="bm-lock-badge">Saved Pass</span>' : ''}
-            <span class="dd-tag">${esc(b.platform)}</span>
-          </span>
-        </div>
-        <div class="muted-text">${esc(b.category)} › ${esc(b.subcategory)}</div>
-        <div class="bm-meta">${esc(b.username ? `${b.username}@` : '')}${esc(b.host)}${Number(b.port) !== 22 ? `:${b.port}` : ''}${b.notes ? ` · ${esc(b.notes)}` : ''}</div>
-        <div class="pack-actions">
-          <button class="mini-pill active" data-bm-conn="${esc(b.id)}">Connect</button>
-          <button class="mini-pill active" data-bm-col="${esc(b.id)}">+ Collect</button>
-          <button class="mini-pill" data-bm-edit="${esc(b.id)}">Edit</button>
-          <button class="mini-pill danger-pill" data-bm-del="${esc(b.id)}">Del</button>
-        </div>
-      </div>
-    `).join('') || '<div class="muted-pad">No device bookmarks yet. Click <strong>+ Add</strong> to save customer devices with encrypted credentials.</div>';
-
-    list.querySelectorAll('[data-bm-conn]').forEach((btn) => {
-      btn.onclick = async () => {
-        try {
-          const res = await api(`/api/bookmarks/${encodeURIComponent(btn.dataset.bmConn)}/connect`, { method: 'POST', body: { log: false } });
-          if (res.console) {
-            adoptConsole(res.console, true);
-            switchWorkspace('consoles');
-            $('packsDrawer').classList.add('hidden');
-            toast(`Connecting to ${res.console.title}...`);
-          }
-        } catch (err) { toast(err.message); }
+    list.innerHTML = '';
+    if (!groupNames.length && !all.length) {
+      list.innerHTML = '<div class="muted-pad">No SSH Groups yet. Click <strong>+ Group</strong> or <strong>+ Add IPs</strong> to add a set of IPs &amp; passwords!</div>';
+      return;
+    }
+    groupNames.forEach((grp) => {
+      const members = all.filter((b) => (b.category || 'General') === grp && (!q || `${b.name} ${b.host} ${b.username} ${b.category} ${b.subcategory} ${b.platform} ${b.notes || ''}`.toLowerCase().includes(q)));
+      if (q && !grp.toLowerCase().includes(q) && !members.length) return;
+      const isOpen = q ? true : state.openSshGroups.has(grp) || groupNames.length <= 2;
+      const folder = document.createElement('div');
+      folder.className = 'ssh-group-folder';
+      const head = document.createElement('div');
+      head.className = 'ssh-group-head';
+      head.innerHTML = `
+        <span class="ssh-group-title">${isOpen ? '▾' : '▸'} ${esc(grp)} <span class="ssh-group-count">(${members.length})</span></span>
+        <span class="ssh-group-actions">
+          <button type="button" class="mini-pill" data-gbtn="add">+ IPs</button>
+          <button type="button" class="mini-pill active" data-gbtn="load">Load</button>
+        </span>
+      `;
+      const body = document.createElement('div');
+      body.className = 'ssh-group-body' + (isOpen ? '' : ' hidden');
+      head.onclick = (e) => {
+        const gb = e.target.closest('[data-gbtn]');
+        if (gb) {
+          e.stopPropagation();
+          if (gb.dataset.gbtn === 'add') {
+            state.openSshGroups.add(grp);
+            $('bmEditId').value = ''; $('bmForm').reset(); $('bmPortInput').value = '22';
+            $('bmCategoryInput').value = grp; setBmFormMode('shared'); $('bmClearPwWrap').classList.add('hidden');
+            $('bmForm').classList.remove('hidden'); $('bmTargetsInput').focus();
+          } else loadBookmarksIntoSsh(null, grp, 'All');
+          return;
+        }
+        if (state.openSshGroups.has(grp)) state.openSshGroups.delete(grp); else state.openSshGroups.add(grp);
+        body.classList.toggle('hidden');
+        head.querySelector('.ssh-group-title').innerHTML = `${body.classList.contains('hidden') ? '▸' : '▾'} ${esc(grp)} <span class="ssh-group-count">(${members.length})</span>`;
       };
-    });
-    list.querySelectorAll('[data-bm-col]').forEach((btn) => {
-      btn.onclick = () => loadBookmarksIntoSsh([btn.dataset.bmCol]);
-    });
-    list.querySelectorAll('[data-bm-edit]').forEach((btn) => {
-      btn.onclick = () => {
-        const bm = state.bookmarks.find((x) => x.id === btn.dataset.bmEdit);
-        if (!bm) return;
-        $('bmEditId').value = bm.id;
-        $('bmNameInput').value = bm.name || '';
-        $('bmCategoryInput').value = bm.category || 'General';
-        $('bmSubcategoryInput').value = bm.subcategory || 'Default';
-        $('bmHostInput').value = bm.host || '';
-        $('bmPortInput').value = String(bm.port || 22);
-        $('bmPlatformInput').value = bm.platform || 'huawei';
-        $('bmUserInput').value = bm.username || '';
-        $('bmPasswordInput').value = '';
-        $('bmPasswordInput').placeholder = bm.has_password ? 'Saved (leave blank to keep)' : 'Password (encrypted locally)';
-        $('bmClearPwWrap').classList.toggle('hidden', !bm.has_password);
-        $('bmClearPwCheck').checked = false;
-        $('bmNotesInput').value = bm.notes || '';
-        $('bmForm').classList.remove('hidden');
-      };
-    });
-    list.querySelectorAll('[data-bm-del]').forEach((btn) => {
-      btn.onclick = async () => {
-        try {
-          const res = await api(`/api/bookmarks/${encodeURIComponent(btn.dataset.bmDel)}`, { method: 'DELETE' });
-          state.bookmarks = res.bookmarks || [];
-          renderBookmarksDrawer();
-          renderBookmarkGroupSelect();
-          toast('Bookmark deleted.');
-        } catch (err) { toast(err.message); }
-      };
+      head.oncontextmenu = (e) => { e.preventDefault(); e.stopPropagation(); openNdGroupCtx(e.clientX, e.clientY, grp); };
+      if (!members.length) {
+        body.innerHTML = '<div class="ssh-group-empty">Empty group — click <b>+ IPs</b> or right-click a host to add it here.</div>';
+      } else {
+        members.forEach((b) => {
+          const card = document.createElement('div');
+          card.className = 'pack-card';
+          card.innerHTML = `
+            <div class="pack-card-head">
+              <span class="pack-name">${esc(b.name)}</span>
+              <span style="display:flex;gap:4px;align-items:center">${b.has_password ? '<span class="bm-lock-badge">Saved</span>' : ''}<span class="dd-tag">${esc(b.platform)}</span></span>
+            </div>
+            <div class="bm-meta">${esc(b.username ? `${b.username}@` : '')}${esc(b.host)}${Number(b.port) !== 22 ? `:${b.port}` : ''}${b.notes ? ` · ${esc(b.notes)}` : ''}</div>
+            <div class="pack-actions">
+              <button class="mini-pill active" data-bm-conn="${esc(b.id)}">Connect</button>
+              <button class="mini-pill active" data-bm-col="${esc(b.id)}">+ Collect</button>
+              <button class="mini-pill" data-bm-edit="${esc(b.id)}">Edit</button>
+              <button class="mini-pill danger-pill" data-bm-del="${esc(b.id)}">Del</button>
+            </div>
+          `;
+          card.querySelector('[data-bm-conn]').onclick = async () => {
+            try {
+              const res = await api(`/api/bookmarks/${encodeURIComponent(b.id)}/connect`, { method: 'POST', body: { log: false } });
+              if (res.console) { adoptConsole(res.console, true); switchWorkspace('consoles'); $('packsDrawer').classList.add('hidden'); }
+            } catch (err) { toast(err.message); }
+          };
+          card.querySelector('[data-bm-col]').onclick = () => loadBookmarksIntoSsh([b.id]);
+          card.querySelector('[data-bm-edit]').onclick = () => {
+            $('bmEditId').value = b.id; $('bmNameInput').value = b.name || '';
+            $('bmCategoryInput').value = b.category || 'General'; $('bmSubcategoryInput').value = b.subcategory || 'Default';
+            $('bmHostInput').value = b.host || ''; $('bmPortInput').value = String(b.port || 22);
+            $('bmPlatformInput').value = b.platform || 'huawei'; $('bmUserInput').value = b.username || '';
+            $('bmPasswordInput').value = ''; $('bmPasswordInput').placeholder = b.has_password ? 'Saved (leave blank to keep)' : 'Password (encrypted locally)';
+            $('bmClearPwWrap').classList.toggle('hidden', !b.has_password); $('bmClearPwCheck').checked = false;
+            $('bmNotesInput').value = b.notes || ''; setBmFormMode('single'); $('bmForm').classList.remove('hidden');
+          };
+          card.querySelector('[data-bm-del]').onclick = async () => {
+            try {
+              const res = await api(`/api/bookmarks/${encodeURIComponent(b.id)}`, { method: 'DELETE' });
+              state.bookmarks = res.bookmarks || []; renderBookmarksDrawer(); renderBookmarkGroupSelect(); toast('Bookmark deleted.');
+            } catch (err) { toast(err.message); }
+          };
+          card.oncontextmenu = (e) => { e.preventDefault(); e.stopPropagation(); openNdDeviceCtx(e.clientX, e.clientY, b); };
+          body.appendChild(card);
+        });
+      }
+      folder.append(head, body);
+      list.appendChild(folder);
     });
   }
 
@@ -2532,34 +2595,107 @@
     };
     if ($('cancelBmBtn')) $('cancelBmBtn').onclick = () => $('bmForm').classList.add('hidden');
     if ($('bmLoadCatBtn')) $('bmLoadCatBtn').onclick = () => loadBookmarksIntoSsh(null);
+    if ($('bmModeTabs')) $('bmModeTabs').onclick = (e) => { const b = e.target.closest('[data-bm-mode]'); if (b) setBmFormMode(b.dataset.bmMode); };
+    if ($('newSshGroupBtn')) $('newSshGroupBtn').onclick = async () => {
+      const name = window.prompt('New SSH Group name (e.g. Customer A, Core DC):');
+      if (!name || !name.trim()) return;
+      const r = await api('/api/ssh-groups', { method: 'POST', body: { name: name.trim() } });
+      state.sshGroups = r.groups || []; state.openSshGroups.add(name.trim());
+      renderBookmarksDrawer(); renderBookmarkGroupSelect(); toast(`Created SSH Group "${name.trim()}".`);
+    };
+    if ($('sshGroupCtxMenu')) $('sshGroupCtxMenu').onclick = async (e) => {
+      const it = e.target.closest('[data-gact]'); if (!it || !ndGrpCtxTarget) return;
+      const grp = ndGrpCtxTarget; const act = it.dataset.gact; hideNdSshCtx();
+      if (act === 'collect') loadBookmarksIntoSsh(null, grp, 'All');
+      else if (act === 'open-all') {
+        const mem = (state.bookmarks || []).filter((b) => (b.category || 'General') === grp);
+        for (const bm of mem) { const r = await api(`/api/bookmarks/${encodeURIComponent(bm.id)}/connect`, { method: 'POST', body: { log: false } }); if (r.console) adoptConsole(r.console, true); }
+        if (mem.length) { switchWorkspace('consoles'); $('packsDrawer').classList.add('hidden'); }
+      } else if (act === 'add-ips') {
+        state.openSshGroups.add(grp); $('bmEditId').value = ''; $('bmForm').reset(); $('bmPortInput').value = '22';
+        $('bmCategoryInput').value = grp; setBmFormMode('shared'); $('bmClearPwWrap').classList.add('hidden'); $('bmForm').classList.remove('hidden');
+      } else if (act === 'rename') {
+        const nx = window.prompt(`Rename group "${grp}" to:`, grp); if (!nx || !nx.trim()) return;
+        const r = await api('/api/ssh-groups', { method: 'PUT', body: { old_name: grp, new_name: nx.trim() } });
+        state.sshGroups = r.groups || []; state.bookmarks = r.bookmarks || []; state.openSshGroups.add(nx.trim());
+        renderBookmarksDrawer(); renderBookmarkGroupSelect();
+      } else if (act === 'delete') {
+        if (!window.confirm(`Delete group "${grp}"? (Devices move to General)`)) return;
+        const r = await api(`/api/ssh-groups/${encodeURIComponent(grp)}?delete_devices=false`, { method: 'DELETE' });
+        state.sshGroups = r.groups || []; state.bookmarks = r.bookmarks || [];
+        renderBookmarksDrawer(); renderBookmarkGroupSelect();
+      }
+    };
+    if ($('sshDeviceCtxMenu')) $('sshDeviceCtxMenu').onclick = async (e) => {
+      const it = e.target.closest('[data-dact]'); if (!it || !ndDevCtxTarget) return;
+      const dev = ndDevCtxTarget; const act = it.dataset.dact; hideNdSshCtx();
+      if (act === 'connect') {
+        if (dev.isSshConfig) openSshConsole({ host: dev.name, title: dev.name });
+        else { const r = await api(`/api/bookmarks/${encodeURIComponent(dev.id)}/connect`, { method: 'POST', body: { log: false } }); if (r.console) { adoptConsole(r.console, true); switchWorkspace('consoles'); $('packsDrawer').classList.add('hidden'); } }
+      } else if (act === 'collect' && !dev.isSshConfig) loadBookmarksIntoSsh([dev.id]);
+      else if (act === 'new-group') { const g = window.prompt('Create new SSH Group & add this device:'); if (g && g.trim()) await assignNdDeviceToGroup(dev, g.trim()); }
+      else if (act === 'edit' && !dev.isSshConfig) {
+        $('bmEditId').value = dev.id; $('bmNameInput').value = dev.name || '';
+        $('bmCategoryInput').value = dev.category || 'General'; $('bmSubcategoryInput').value = dev.subcategory || 'Default';
+        $('bmHostInput').value = dev.host || ''; $('bmPortInput').value = String(dev.port || 22);
+        $('bmPlatformInput').value = dev.platform || 'huawei'; $('bmUserInput').value = dev.username || '';
+        $('bmPasswordInput').value = ''; $('bmClearPwWrap').classList.toggle('hidden', !dev.has_password);
+        $('bmNotesInput').value = dev.notes || ''; setBmFormMode('single'); $('bmForm').classList.remove('hidden');
+      }
+      else if (act === 'delete' && !dev.isSshConfig) {
+        const r = await api(`/api/bookmarks/${encodeURIComponent(dev.id)}`, { method: 'DELETE' });
+        state.bookmarks = r.bookmarks || []; renderBookmarksDrawer(); renderBookmarkGroupSelect();
+      }
+    };
+    document.addEventListener('click', (e) => { if (!e.target.closest('#sshGroupCtxMenu') && !e.target.closest('#sshDeviceCtxMenu')) hideNdSshCtx(); });
+
     if ($('bmForm')) $('bmForm').onsubmit = async (e) => {
       e.preventDefault();
       const editId = $('bmEditId').value.trim();
+      const category = $('bmCategoryInput').value.trim() || 'General';
+      const subcategory = $('bmSubcategoryInput').value.trim() || 'Default';
+      const platform = $('bmPlatformInput').value || 'huawei';
+      const notes = $('bmNotesInput').value.trim();
       try {
+        if (!editId && (state.bmMode === 'shared' || state.bmMode === 'lines')) {
+          const res = await api('/api/bookmarks/bulk', {
+            method: 'POST',
+            body: {
+              mode: state.bmMode, category, subcategory, platform,
+              port: Number($('bmPortInput').value || 22),
+              name_prefix: ($('bmNamePrefixInput') && $('bmNamePrefixInput').value.trim()) || '',
+              targets: ($('bmTargetsInput') && $('bmTargetsInput').value) || '',
+              lines: ($('bmLinesInput') && $('bmLinesInput').value) || '',
+              username: $('bmUserInput').value.trim(),
+              password: $('bmPasswordInput').value || '',
+              notes,
+            },
+          });
+          state.bookmarks = res.bookmarks || []; state.sshGroups = res.groups || [];
+          state.openSshGroups.add(category); $('bmPasswordInput').value = ''; $('bmForm').classList.add('hidden');
+          renderBookmarksDrawer(); renderBookmarkGroupSelect();
+          toast(`Added ${res.added} device(s) to "${category}".`);
+          return;
+        }
         const res = await api(editId ? `/api/bookmarks/${encodeURIComponent(editId)}` : '/api/bookmarks', {
           method: editId ? 'PUT' : 'POST',
           body: {
             id: editId || undefined,
-            name: $('bmNameInput').value.trim(),
-            category: $('bmCategoryInput').value.trim() || 'General',
-            subcategory: $('bmSubcategoryInput').value.trim() || 'Default',
+            name: $('bmNameInput').value.trim() || $('bmHostInput').value.trim(),
+            category, subcategory,
             host: $('bmHostInput').value.trim(),
             port: Number($('bmPortInput').value || 22),
-            platform: $('bmPlatformInput').value || 'huawei',
+            platform,
             username: $('bmUserInput').value.trim(),
             password: $('bmPasswordInput').value || undefined,
             clear_password: Boolean($('bmClearPwCheck') && $('bmClearPwCheck').checked),
-            notes: $('bmNotesInput').value.trim(),
+            notes,
           },
         });
-        state.bookmarks = res.bookmarks || [];
-        state.bmCat = $('bmCategoryInput').value.trim() || 'General';
-        state.bmSub = 'All';
-        $('bmPasswordInput').value = '';
-        $('bmForm').classList.add('hidden');
-        renderBookmarksDrawer();
-        renderBookmarkGroupSelect();
-        toast(`Saved bookmark "${res.bookmark.name}" (encrypted locally).`);
+        state.bookmarks = res.bookmarks || []; state.sshGroups = res.groups || state.sshGroups;
+        state.openSshGroups.add(category); $('bmPasswordInput').value = ''; $('bmForm').classList.add('hidden');
+        renderBookmarksDrawer(); renderBookmarkGroupSelect();
+        toast(`Saved "${res.bookmark.name}" in "${category}".`);
       } catch (err) { toast(err.message); }
     };
     $('exportConfigBtn').onclick = () => {
@@ -3087,6 +3223,7 @@
       state.vault = data.vault || [];
       state.sshConfig = data.ssh_config || [];
       state.bookmarks = data.bookmarks || [];
+      state.sshGroups = data.ssh_groups || [];
       rebuildSuggestIndex();
       renderWorkspaceProfiles();
       renderBookmarkGroupSelect();

@@ -75,6 +75,7 @@ def _default_suite_dir() -> Path:
 
 SUITE_DIR = _default_suite_dir()
 BOOKMARKS_PATH = SUITE_DIR / 'bookmarks.json'
+GROUPS_PATH = SUITE_DIR / 'groups.json'
 KEY_PATH = SUITE_DIR / '.vault.key'
 DB_CONFIG_PATH = SUITE_DIR / 'db.json'
 
@@ -428,3 +429,275 @@ def get_bookmark_with_secret(
             out['password'] = _decrypt_secret(str(item.get('password_enc') or ''), key_path=key_path)
             return out
     return None
+
+
+# Named SSH Groups & Bulk IP/Password Management ------------------------------
+
+def _read_groups_json(groups_path: Path) -> list[str]:
+    if not groups_path.is_file():
+        return []
+    try:
+        raw = json.loads(groups_path.read_text(encoding='utf-8'))
+        if isinstance(raw, list):
+            return [str(x).strip() for x in raw if str(x).strip()]
+    except (OSError, ValueError):
+        pass
+    return []
+
+
+def _write_groups_json(groups_path: Path, names: list[str]) -> None:
+    dedup: dict[str, str] = {}
+    for n in names:
+        clean = str(n or '').strip()[:48]
+        if clean and clean.lower() not in dedup:
+            dedup[clean.lower()] = clean
+    ordered = sorted(dedup.values(), key=lambda s: s.lower())
+    _atomic_write_private(groups_path, (json.dumps(ordered, indent=2) + '\n').encode('utf-8'))
+
+
+def list_groups(
+    groups_path: Path | None = None,
+    store_path: Path | None = None,
+    db_cfg_path: Path | None = None,
+) -> list[str]:
+    gp = Path(groups_path or GROUPS_PATH)
+    dedup: dict[str, str] = {}
+    for name in _read_groups_json(gp):
+        dedup[name.lower()] = name
+    for item in _load_all_raw(store_path=store_path, db_cfg_path=db_cfg_path):
+        cat = str(item.get('category') or 'General').strip()
+        if cat and cat.lower() not in dedup:
+            dedup[cat.lower()] = cat
+    return sorted(dedup.values(), key=lambda s: s.lower())
+
+
+def create_group(
+    name: str,
+    groups_path: Path | None = None,
+    store_path: Path | None = None,
+) -> list[str]:
+    clean = str(name or '').strip()[:48]
+    if not clean:
+        raise ValueError('Group name is required.')
+    gp = Path(groups_path or GROUPS_PATH)
+    names = _read_groups_json(gp)
+    if all(n.lower() != clean.lower() for n in names):
+        names.append(clean)
+        _write_groups_json(gp, names)
+    return list_groups(groups_path=gp, store_path=store_path)
+
+
+def rename_group(
+    old_name: str,
+    new_name: str,
+    groups_path: Path | None = None,
+    store_path: Path | None = None,
+    db_cfg_path: Path | None = None,
+) -> list[str]:
+    old_c = str(old_name or '').strip()
+    new_c = str(new_name or '').strip()[:48]
+    if not old_c or not new_c:
+        raise ValueError('Both current and new group names are required.')
+    gp = Path(groups_path or GROUPS_PATH)
+    sp = Path(store_path or BOOKMARKS_PATH)
+    names = [new_c if n.lower() == old_c.lower() else n for n in _read_groups_json(gp)]
+    if all(n.lower() != new_c.lower() for n in names):
+        names.append(new_c)
+    _write_groups_json(gp, names)
+
+    items = _read_raw_json(sp)
+    changed = False
+    for it in items:
+        if str(it.get('category') or '').lower() == old_c.lower():
+            it['category'] = new_c
+            it['updated_at'] = _stamp()
+            changed = True
+            if store_path is None:
+                _sync_upsert_db(it, db_cfg_path=db_cfg_path)
+    if changed:
+        _write_raw_json(sp, items)
+    return list_groups(groups_path=gp, store_path=sp if store_path is not None else None)
+
+
+def delete_group(
+    name: str,
+    delete_devices: bool = False,
+    groups_path: Path | None = None,
+    store_path: Path | None = None,
+    db_cfg_path: Path | None = None,
+) -> list[str]:
+    target = str(name or '').strip()
+    if not target:
+        raise ValueError('Group name is required.')
+    gp = Path(groups_path or GROUPS_PATH)
+    sp = Path(store_path or BOOKMARKS_PATH)
+    names = [n for n in _read_groups_json(gp) if n.lower() != target.lower()]
+    _write_groups_json(gp, names)
+
+    items = _read_raw_json(sp)
+    if delete_devices:
+        kept = []
+        for it in items:
+            if str(it.get('category') or '').lower() == target.lower():
+                if store_path is None:
+                    _sync_delete_db(str(it.get('id') or ''), db_cfg_path=db_cfg_path)
+            else:
+                kept.append(it)
+        _write_raw_json(sp, kept)
+    else:
+        changed = False
+        for it in items:
+            if str(it.get('category') or '').lower() == target.lower():
+                it['category'] = 'General'
+                it['updated_at'] = _stamp()
+                changed = True
+                if store_path is None:
+                    _sync_upsert_db(it, db_cfg_path=db_cfg_path)
+        if changed:
+            _write_raw_json(sp, items)
+    return list_groups(groups_path=gp, store_path=sp if store_path is not None else None)
+
+
+def move_bookmark_to_group(
+    bid: str,
+    group_name: str,
+    store_path: Path | None = None,
+    groups_path: Path | None = None,
+    db_cfg_path: Path | None = None,
+) -> dict[str, Any] | None:
+    clean_grp = str(group_name or '').strip()[:48]
+    if not clean_grp:
+        raise ValueError('Target group name is required.')
+    sp = Path(store_path or BOOKMARKS_PATH)
+    items = _read_raw_json(sp)
+    found = None
+    for it in items:
+        if it.get('id') == bid:
+            it['category'] = clean_grp
+            it['updated_at'] = _stamp()
+            found = it
+            break
+    if found is None:
+        return None
+    _write_raw_json(sp, items)
+    if store_path is None:
+        _sync_upsert_db(found, db_cfg_path=db_cfg_path)
+    create_group(clean_grp, groups_path=groups_path, store_path=store_path)
+    return _sanitize(found)
+
+
+def expand_ip_targets(text: str, max_count: int = 256) -> list[str]:
+    """Expand comma/newline-separated IPs, last-octet ranges (10.0.0.1-5), CIDRs, or hostnames."""
+    out: list[str] = []
+    seen: set[str] = set()
+
+    def _add(val: str) -> None:
+        v = val.strip()
+        if not v or v in seen:
+            return
+        if len(out) >= max_count:
+            raise ValueError(f'Too many targets in one bulk add (max {max_count}).')
+        seen.add(v)
+        out.append(v)
+
+    for raw_tok in re.split(r'[\s,;]+', str(text or '').strip()):
+        tok = raw_tok.strip()
+        if not tok:
+            continue
+        if '/' in tok:
+            try:
+                net = ipaddress.ip_network(tok, strict=False)
+                if net.num_addresses > max_count + 2:
+                    raise ValueError(f'CIDR {tok} expands to too many hosts (max {max_count}).')
+                hosts = list(net.hosts()) or [net.network_address]
+                for h in hosts:
+                    _add(str(h))
+                continue
+            except ValueError as err:
+                if 'max ' in str(err):
+                    raise
+        m = re.fullmatch(r'(\d{1,3}\.\d{1,3}\.\d{1,3}\.)(\d{1,3})-(\d{1,3})', tok)
+        if m:
+            prefix, a_s, b_s = m.group(1), int(m.group(2)), int(m.group(3))
+            if not (0 <= a_s <= 255 and 0 <= b_s <= 255 and a_s <= b_s):
+                raise ValueError(f'Invalid IP range: {tok}')
+            for last in range(a_s, b_s + 1):
+                _add(f'{prefix}{last}')
+            continue
+        host, _u, _p = validate_ssh_target(tok, '', 22)
+        _add(host)
+    return out
+
+
+def save_bulk_bookmarks(
+    payload: dict[str, Any],
+    store_path: Path | None = None,
+    key_path: Path | None = None,
+    groups_path: Path | None = None,
+    db_cfg_path: Path | None = None,
+) -> list[dict[str, Any]]:
+    """Save either an IP set with a shared login OR per-device CSV lines (unique logins)."""
+    category = str(payload.get('category') or 'General').strip()[:48] or 'General'
+    subcategory = str(payload.get('subcategory') or 'Default').strip()[:48] or 'Default'
+    platform = str(payload.get('platform') or 'huawei').strip().lower()
+    if platform not in SUPPORTED_PLATFORMS:
+        platform = 'generic'
+    default_port = int(payload.get('port') or 22)
+    notes = str(payload.get('notes') or '').strip()[:240]
+    mode = str(payload.get('mode') or 'shared').strip().lower()
+
+    create_group(category, groups_path=groups_path, store_path=store_path)
+    saved: list[dict[str, Any]] = []
+
+    if mode == 'lines':
+        raw_lines = str(payload.get('lines') or '').splitlines()
+        for ln in raw_lines:
+            s = ln.strip()
+            if not s or s.startswith('#'):
+                continue
+            parts = [p.strip() for p in s.split(',')]
+            if len(parts) == 3:
+                ip, user, pw = parts
+                name, port = ip, default_port
+            elif len(parts) == 4:
+                name, ip, user, pw = parts
+                port = default_port
+            elif len(parts) >= 5:
+                name, ip, port_s, user, pw = parts[:5]
+                port = int(port_s or default_port)
+            else:
+                raise ValueError(f'Invalid line "{s}". Use: ip,user,pass OR name,ip,user,pass')
+            saved.append(save_bookmark({
+                'name': name or ip,
+                'category': category,
+                'subcategory': subcategory,
+                'host': ip,
+                'port': port,
+                'platform': platform,
+                'username': user,
+                'password': pw,
+                'notes': notes,
+            }, store_path=store_path, key_path=key_path, db_cfg_path=db_cfg_path))
+    else:
+        targets = expand_ip_targets(str(payload.get('targets') or ''))
+        if not targets:
+            raise ValueError('Enter at least one IP address, range (10.0.0.1-5), or hostname.')
+        user = str(payload.get('username') or '').strip()
+        pw = str(payload.get('password') or '')
+        name_prefix = str(payload.get('name_prefix') or '').strip()
+        for ip in targets:
+            dev_name = f'{name_prefix}-{ip}' if name_prefix else ip
+            saved.append(save_bookmark({
+                'name': dev_name[:80],
+                'category': category,
+                'subcategory': subcategory,
+                'host': ip,
+                'port': default_port,
+                'platform': platform,
+                'username': user,
+                'password': pw,
+                'notes': notes,
+            }, store_path=store_path, key_path=key_path, db_cfg_path=db_cfg_path))
+    if not saved:
+        raise ValueError('No devices were added.')
+    return saved

@@ -7,7 +7,7 @@
   <title>NetDesk Studio</title>
   <link rel="icon" type="image/svg+xml" href="/static/icon.svg" />
   <link rel="stylesheet" href="/static/vendor/xterm/xterm.css" />
-  <link rel="stylesheet" href="/static/studio.css?v=20261220b" />
+  <link rel="stylesheet" href="/static/studio.css?v=20261220c" />
 </head>
 <body class="studio-dark">
   <!-- Studio Top Bar (matches Aether Terminal) -->
@@ -834,26 +834,41 @@
 
       <div id="profilesPanel" class="drawer-panel hidden">
         <div class="pop-section">
-          <div class="pop-label">Device Bookmarks <span class="pop-val">Shared · Fernet Encrypted</span></div>
+          <div class="pop-label">SSH Groups <span class="pop-val">Right-click group or device</span></div>
           <div class="snippet-toolbar">
-            <input id="bmSearchInput" type="search" class="drawer-search" placeholder="Search customer, host, user..." autocomplete="off" />
-            <button id="toggleNewBmBtn" type="button" class="mini-pill active">+ Add</button>
+            <input id="bmSearchInput" type="search" class="drawer-search" placeholder="Search group, IP, user..." autocomplete="off" />
+            <button id="newSshGroupBtn" type="button" class="mini-pill">+ Group</button>
+            <button id="toggleNewBmBtn" type="button" class="mini-pill active">+ Add IPs</button>
           </div>
           <div class="btn-row" style="margin-bottom:6px">
-            <button id="bmLoadCatBtn" type="button" class="mini-pill active" style="flex:1" title="Load filtered bookmarks &amp; credentials into SSH Collections">Load Filtered to SSH Collections</button>
+            <button id="bmLoadCatBtn" type="button" class="mini-pill active" style="flex:1" title="Load all saved groups &amp; credentials into SSH Collections">Load All to SSH Collections</button>
           </div>
           <form id="bmForm" class="snippet-form hidden">
+            <div class="seg-triple" id="bmModeTabs" style="margin-bottom:4px">
+              <button type="button" class="seg-btn active" data-bm-mode="single">Single</button>
+              <button type="button" class="seg-btn" data-bm-mode="shared">IP Set</button>
+              <button type="button" class="seg-btn" data-bm-mode="lines">Bulk Pass</button>
+            </div>
             <input id="bmEditId" type="hidden" value="" />
-            <input id="bmNameInput" type="text" placeholder="Device Name (e.g. Core-SW-01)" required maxlength="80" />
             <div class="snippet-form-grid">
-              <input id="bmCategoryInput" list="bmCategoryList" type="text" placeholder="Category (e.g. Customer A)" required maxlength="48" />
-              <input id="bmSubcategoryInput" list="bmSubcategoryList" type="text" placeholder="Subcategory (e.g. Core)" required maxlength="48" />
+              <input id="bmCategoryInput" list="bmCategoryList" type="text" placeholder="Group Name (e.g. Customer A)" required maxlength="48" />
+              <input id="bmSubcategoryInput" list="bmSubcategoryList" type="text" placeholder="Subgroup (optional)" maxlength="48" />
             </div>
             <datalist id="bmCategoryList"></datalist>
             <datalist id="bmSubcategoryList"></datalist>
-            <div class="snippet-form-grid">
-              <input id="bmHostInput" type="text" placeholder="Host / IP (e.g. 10.10.1.1)" required />
-              <input id="bmPortInput" type="number" min="1" max="65535" value="22" placeholder="Port" />
+            <div id="bmSingleFields">
+              <input id="bmNameInput" type="text" placeholder="Device Name (e.g. Core-SW-01)" maxlength="80" />
+              <div class="snippet-form-grid" style="margin-top:5px">
+                <input id="bmHostInput" type="text" placeholder="Host / IP (e.g. 10.10.1.1)" />
+                <input id="bmPortInput" type="number" min="1" max="65535" value="22" placeholder="Port" />
+              </div>
+            </div>
+            <div id="bmSharedFields" class="hidden">
+              <input id="bmNamePrefixInput" type="text" placeholder="Name prefix (optional, e.g. SW)" maxlength="32" />
+              <textarea id="bmTargetsInput" rows="3" placeholder="IPs or ranges (e.g. 10.10.1.1-5, 10.10.1.20)..." style="margin-top:5px"></textarea>
+            </div>
+            <div id="bmLinesFields" class="hidden">
+              <textarea id="bmLinesInput" rows="4" placeholder="One per line (different passwords!):&#10;Core-SW1, 10.10.1.1, admin, Pass1&#10;10.10.1.2, netops, Pass2"></textarea>
             </div>
             <div class="snippet-form-grid">
               <select id="bmPlatformInput">
@@ -873,12 +888,12 @@
             <label id="bmClearPwWrap" class="drawer-check hidden" style="font-size:11px"><input type="checkbox" id="bmClearPwCheck" /><span>Clear saved password</span></label>
             <input id="bmNotesInput" type="text" placeholder="Notes (optional)" maxlength="240" />
             <div class="btn-row">
-              <button type="submit" class="mini-pill active" style="flex:1">Save Device</button>
+              <button type="submit" class="mini-pill active" style="flex:1">Save to SSH Group</button>
               <button type="button" id="cancelBmBtn" class="mini-pill">Cancel</button>
             </div>
           </form>
-          <div id="bmCatChips" class="filter-pills"></div>
-          <div id="bmSubChips" class="filter-pills subchips"></div>
+          <div id="bmCatChips" class="filter-pills hidden"></div>
+          <div id="bmSubChips" class="filter-pills subchips hidden"></div>
           <div id="bmList" class="snippets-list"></div>
         </div>
         <details class="pop-section collapsible-sec">
@@ -959,6 +974,28 @@
     <button class="ctx-item danger" data-action="close-tab"><span>Close Tab</span></button>
   </div>
 
+  <!-- SSH Group & Device Right-Click Context Menus -->
+  <div id="sshGroupCtxMenu" class="ctx-menu hidden" role="menu">
+    <button class="ctx-item" data-gact="collect"><span>Load Group → SSH Collections</span></button>
+    <button class="ctx-item" data-gact="open-all"><span>Connect All in Live Consoles</span></button>
+    <button class="ctx-item" data-gact="add-ips"><span>+ Add IP Set / Devices to Group</span></button>
+    <div class="ctx-sep"></div>
+    <button class="ctx-item" data-gact="rename"><span>Rename Group…</span></button>
+    <button class="ctx-item danger" data-gact="delete"><span>Delete Group…</span></button>
+  </div>
+
+  <div id="sshDeviceCtxMenu" class="ctx-menu hidden" role="menu">
+    <button class="ctx-item" data-dact="connect"><span>Connect in Live Consoles</span></button>
+    <button class="ctx-item" data-dact="collect"><span>+ Add to SSH Collections</span></button>
+    <div class="ctx-sep"></div>
+    <div class="tab-color-label" style="padding:2px 10px">Add / Move to Group</div>
+    <div id="sshDeviceGroupChoices"></div>
+    <button class="ctx-item" data-dact="new-group"><span>+ Create New Group…</span></button>
+    <div class="ctx-sep"></div>
+    <button class="ctx-item" data-dact="edit"><span>Edit Device</span></button>
+    <button class="ctx-item danger" data-dact="delete"><span>Delete Device</span></button>
+  </div>
+
   <!-- Shortcuts Modal -->
   <div id="shortcutsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
     <div class="modal-card">
@@ -987,7 +1024,7 @@
   <script src="/static/vendor/xterm/addon-web-links.js"></script>
   <script src="/static/vendor/xterm/addon-search.js"></script>
   <script src="/static/vendor/xterm/addon-webgl.js"></script>
-  <script src="/static/themes.js?v=20261220a"></script>
-  <script src="/static/app.js?v=20261220a"></script>
+  <script src="/static/themes.js?v=20261220c"></script>
+  <script src="/static/app.js?v=20261220c"></script>
 </body>
 </html>

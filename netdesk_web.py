@@ -589,6 +589,7 @@ async def bootstrap() -> dict[str, Any]:
         'ssh_config': _parse_ssh_config(),
         'bookmarks': bookmarks.list_bookmarks(),
         'bookmark_categories': bookmarks.list_categories(),
+        'ssh_groups': bookmarks.list_groups(),
     }
 
 
@@ -1115,7 +1116,78 @@ async def api_list_bookmarks() -> dict[str, Any]:
         'ok': True,
         'bookmarks': bookmarks.list_bookmarks(),
         'categories': bookmarks.list_categories(),
+        'groups': bookmarks.list_groups(),
     }
+
+
+@app.get('/api/ssh-groups', dependencies=[Depends(require_auth)])
+async def api_list_ssh_groups() -> dict[str, Any]:
+    return {
+        'ok': True,
+        'groups': bookmarks.list_groups(),
+        'bookmarks': bookmarks.list_bookmarks(),
+    }
+
+
+@app.post('/api/ssh-groups', dependencies=[Depends(require_auth)])
+async def api_create_ssh_group(request: Request) -> dict[str, Any]:
+    payload = await request.json()
+    try:
+        groups = bookmarks.create_group(str(payload.get('name') or ''))
+        return {'ok': True, 'groups': groups, 'bookmarks': bookmarks.list_bookmarks()}
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+
+
+@app.put('/api/ssh-groups', dependencies=[Depends(require_auth)])
+async def api_rename_ssh_group(request: Request) -> dict[str, Any]:
+    payload = await request.json()
+    try:
+        groups = bookmarks.rename_group(str(payload.get('old_name') or ''), str(payload.get('new_name') or ''))
+        return {'ok': True, 'groups': groups, 'bookmarks': bookmarks.list_bookmarks()}
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+
+
+@app.delete('/api/ssh-groups/{name}', dependencies=[Depends(require_auth)])
+async def api_delete_ssh_group(name: str, delete_devices: bool = Query(default=False)) -> dict[str, Any]:
+    try:
+        groups = bookmarks.delete_group(name, delete_devices=delete_devices)
+        return {'ok': True, 'groups': groups, 'bookmarks': bookmarks.list_bookmarks()}
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+
+
+@app.post('/api/bookmarks/bulk', dependencies=[Depends(require_auth)])
+async def api_bulk_bookmarks(request: Request) -> dict[str, Any]:
+    payload = await request.json()
+    try:
+        saved = bookmarks.save_bulk_bookmarks(payload)
+        return {
+            'ok': True,
+            'added': len(saved),
+            'groups': bookmarks.list_groups(),
+            'bookmarks': bookmarks.list_bookmarks(),
+        }
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+
+
+@app.patch('/api/bookmarks/{bid}/group', dependencies=[Depends(require_auth)])
+async def api_move_bookmark_group(bid: str, request: Request) -> dict[str, Any]:
+    payload = await request.json()
+    try:
+        moved = bookmarks.move_bookmark_to_group(bid, str(payload.get('category') or ''))
+        if not moved:
+            raise HTTPException(status_code=404, detail='Bookmark not found')
+        return {
+            'ok': True,
+            'bookmark': moved,
+            'groups': bookmarks.list_groups(),
+            'bookmarks': bookmarks.list_bookmarks(),
+        }
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
 
 
 @app.post('/api/bookmarks', dependencies=[Depends(require_auth)])

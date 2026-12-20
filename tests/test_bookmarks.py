@@ -157,6 +157,45 @@ class BookmarkVaultTests(unittest.TestCase):
                 bm.KEY_PATH = orig_kp
                 nw.vault.clear()
 
+    def test_ssh_groups_bulk_ip_set_and_move(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sp = Path(tmp) / 'bookmarks.json'
+            gp = Path(tmp) / 'groups.json'
+            kp = Path(tmp) / '.vault.key'
+
+            groups = bm.create_group('Customer A', groups_path=gp, store_path=sp)
+            self.assertIn('Customer A', groups)
+            self.assertEqual(bm.expand_ip_targets('10.10.1.1-3, 10.10.1.9'), ['10.10.1.1', '10.10.1.2', '10.10.1.3', '10.10.1.9'])
+
+            # Shared login IP set
+            added = bm.save_bulk_bookmarks({
+                'mode': 'shared', 'category': 'Customer A', 'platform': 'huawei',
+                'targets': '10.10.1.1-3', 'username': 'netops', 'password': 'SharedBulkPassword!',
+                'name_prefix': 'SW',
+            }, store_path=sp, key_path=kp, groups_path=gp)
+            self.assertEqual(len(added), 3)
+            self.assertNotIn('SharedBulkPassword!', sp.read_text(encoding='utf-8'))
+
+            # Per-device different passwords
+            diff = bm.save_bulk_bookmarks({
+                'mode': 'lines', 'category': 'Customer B', 'platform': 'cisco_ios',
+                'lines': 'Core-R1, 192.0.2.1, admin1, PassOne!\n192.0.2.2, admin2, PassTwo!',
+            }, store_path=sp, key_path=kp, groups_path=gp)
+            self.assertEqual(len(diff), 2)
+            self.assertNotIn('PassOne!', sp.read_text(encoding='utf-8'))
+            self.assertNotIn('PassTwo!', sp.read_text(encoding='utf-8'))
+            self.assertEqual(bm.get_bookmark_with_secret(diff[0]['id'], store_path=sp, key_path=kp)['password'], 'PassOne!')
+            self.assertEqual(bm.get_bookmark_with_secret(diff[1]['id'], store_path=sp, key_path=kp)['password'], 'PassTwo!')
+
+            moved = bm.move_bookmark_to_group(diff[0]['id'], 'Customer A', store_path=sp, groups_path=gp)
+            self.assertEqual(moved['category'], 'Customer A')
+
+            bm.rename_group('Customer A', 'Bank Core', groups_path=gp, store_path=sp)
+            self.assertIn('Bank Core', bm.list_groups(groups_path=gp, store_path=sp))
+            bm.delete_group('Bank Core', delete_devices=False, groups_path=gp, store_path=sp)
+            self.assertNotIn('Bank Core', bm.list_groups(groups_path=gp, store_path=sp))
+            self.assertTrue(any(b['category'] == 'General' for b in bm.list_bookmarks(store_path=sp)))
+
 
 if __name__ == '__main__':
     unittest.main()

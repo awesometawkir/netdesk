@@ -66,3 +66,7 @@ curl -s http://127.0.0.1:47840/api/health
 ## Update (2026-12-20)
 - **Real Always-Visible Scrollbar**: Styled a crisp 14px native draggable scrollbar on `.xterm-viewport` in `Live Consoles`.
 - **Movable & Pop-Out Browser Tabs**: Added drag-and-drop tab reordering on `Live Consoles` tabs (with left/right accent indicator), drag-below-bar pop-out, right-click **`Move Tab to New Window`** / **`Move Tab Left`** / **`Move Tab Right`**, Command Palette action, and zero-loss `?tab=consoles&detach=<tk>` handoff.
+
+## Update (2026-12-20, Scale & Visual SSH Groups)
+- **Native 1.4× Readable Font & Logo Scale**: Upgraded top bar (`52px`), logo (`28px`), tabs (`34px`), icon buttons (`34px`), status bar (`30px`), drawer (`440px`), default `uiFontSize: 15.5`, and default `termFontSize: 18`.
+- **Visual Folder-Style SSH Groups**: Expandable group folders, `+ Group`, `+ Add IPs` (3-mode: `Single` | `IP Set` | `Bulk Pass`), folder `Load` button, and right-click context menus to Load, Connect All, Add IP Set, Rename, Delete, or Move any device to another group.
